@@ -56,7 +56,7 @@ extern PANS_API recvfrom_fun recvfrom_f;
 using recvmsg_fun = ssize_t (*)(int, struct msghdr*, int);
 extern PANS_API recvmsg_fun recvmsg_f;
 
-using recvmmsg_fun = int (*)(int, struct mmsghdr*, unsigned int, int, int, struct timespec*);
+using recvmmsg_fun = int (*)(int, struct mmsghdr*, unsigned int, int, struct timespec*);
 extern PANS_API recvmmsg_fun recvmmsg_f;
 
 using write_fun = ssize_t (*)(int, const void*, size_t);
