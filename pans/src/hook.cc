@@ -320,7 +320,68 @@ static ssize_t DoIO(const int fd, OriginFun fun, const IOManager::Event event, c
     return -1;
 }
 
+enum class SleepResult : s8
+{
+    READY = 0,
+    CANCELED = 1,
+    FAILED = 2,
+};
+
+SleepResult WaitForTimer(const Timer::Duration duration) noexcept
+{
+    try
+    {
+        IOManager* iom = IOManager::GetThis();
+        Fiber::ptr fiber = Fiber::GetThis();
+        if (!iom || !fiber || fiber->getState() != Fiber::State::EXEC)
+        {
+            return SleepResult::FAILED;
+        }
+
+        auto tinfo = std::make_shared<WaitState>();
+        tinfo->iom = iom;
+        tinfo->fiber = std::move(fiber);
+        WaitRegistration registration(*iom, tinfo);
+        if (!registration)
+        {
+            errno = ECANCELED;
+            return SleepResult::CANCELED;
+        }
+        Timer::ptr timer = iom->addTimer(duration, [tinfo]()
+                                         {
+                                             if (tinfo->claim(tinfo->iom->isShuttingDown() ? ECANCELED : WaitState::READY))
+                                             {
+                                                 tinfo->schedule();
+                                             }
+                                         });
+        tinfo->arm();
+        Fiber::YieldToHold(Fiber::WaitReason::Timer);
+        (void) timer->cancel();
+        int ret = tinfo->outcome.load(std::memory_order_acquire);
+        if (ret == WaitState::READY)
+        {
+            return SleepResult::READY;
+        }
+        errno = ret == WaitState::PENDING ? ECANCELED : ret;
+    }
+    catch (...)
+    {
+        errno = IOManager::GetThis()->isShuttingDown() ? ECANCELED : EIO;
+    }
+    return SleepResult::CANCELED;
+}
+
 } // namespace
+
+bool IsHookEnable() noexcept
+{
+    return t_hook_enable;
+}
+
+void SetHookEnable(const bool enabled) noexcept
+{
+    t_hook_enable = enabled;
+}
 
 } // namespace pans
 
@@ -330,39 +391,151 @@ extern "C"
 HOOK_FUN(XX)
 #undef XX
 
-unsigned int sleep(unsigned int)
+unsigned int sleep(unsigned int seconds)
 {
-    return 0;
+    /*返回剩余的时间（单位秒）*/
+    if (!pans::HookRuntimeAvailable())
+    {
+        return sleep_f(seconds);
+    }
+    const auto started = std::chrono::steady_clock::now();
+    pans::SleepResult ret = pans::WaitForTimer(std::chrono::milliseconds(static_cast<u64>(seconds) * 1000U));
+    if (ret == pans::SleepResult::READY)
+    {
+        return 0;
+    }
+    if (ret == pans::SleepResult::CANCELED)
+    {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+        return static_cast<u64>(elapsed) >= seconds ? 0 : seconds - static_cast<unsigned int>(elapsed);
+    }
+    // (ret == pans::SleepResult::FAILED)
+    {
+        return sleep_f(seconds);
+    }
 }
 
-int usleep(useconds_t)
+int usleep(useconds_t usec)
 {
-    return 0;
+    if (!pans::HookRuntimeAvailable())
+    {
+        return usleep_f(usec);
+    }
+    const auto timeout = std::chrono::milliseconds((static_cast<u64>(usec) + 999U) / 1000U);
+    pans::SleepResult ret = pans::WaitForTimer(timeout);
+    if (ret == pans::SleepResult::READY)
+    {
+        return 0;
+    }
+    if (ret == pans::SleepResult::CANCELED)
+    {
+        return -1;
+    }
+    // (ret == pans::SleepResult::FAILED)
+    {
+        return usleep_f(usec);
+    }
 }
 
-int nanosleep(const struct timespec*, struct timespec*)
+int nanosleep(const struct timespec* req, struct timespec* rem)
 {
-    return 0;
+    if (!pans::HookRuntimeAvailable() || req == nullptr || req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000U)
+    {
+        return nanosleep_f(req, rem);
+    }
+    const u64 timeout_ms = static_cast<u64>(req->tv_sec) * 1000U + (static_cast<u64>(req->tv_nsec) + 999999U) / 1000000U;
+    const auto started = std::chrono::steady_clock::now();
+    pans::SleepResult ret = pans::WaitForTimer(std::chrono::milliseconds(timeout_ms));
+    if (ret == pans::SleepResult::READY)
+    {
+        if (rem != nullptr)
+        {
+            rem->tv_sec = 0;
+            rem->tv_nsec = 0;
+        }
+        return 0;
+    }
+    if (ret == pans::SleepResult::CANCELED)
+    {
+        if (rem != nullptr)
+        {
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            const auto requested = std::chrono::seconds(req->tv_sec) + std::chrono::nanoseconds(req->tv_nsec);
+            const auto left = requested > elapsed ? (requested - elapsed) : decltype(requested)::zero();
+            rem->tv_sec = std::chrono::duration_cast<std::chrono::seconds>(left).count();
+            rem->tv_nsec = std::chrono::duration_cast<std::chrono::nanoseconds>(left - std::chrono::seconds(rem->tv_sec)).count();
+        }
+        return -1;
+    }
+    // (ret == pans::SleepResult::FAILED)
+    {
+        return nanosleep_f(req, rem);
+    }
 }
 
-int socket(int, int, int)
+int socket(int domain, int type, int protocol) noexcept
 {
-    return 0;
+    if (!pans::HookRuntimeAvailable())
+    {
+        return socket_f(domain, type, protocol);
+    }
+    int fd = socket_f(domain, type, protocol);
+    if (fd == -1)
+    {
+        return fd;
+    }
+    pans::GetFdContext(fd, true);
+    return fd;
 }
 
-int socketpair(int, int, int, int[2])
+int socketpair(int domain, int type, int protocol, int sv[2]) noexcept
 {
-    return 0;
+    if (!pans::HookRuntimeAvailable())
+    {
+        return socketpair_f(domain, type, protocol, sv);
+    }
+    int ret = socketpair_f(domain, type, protocol, sv);
+    if (ret == 0)
+    {
+        pans::GetFdContext(sv[0], true);
+        pans::GetFdContext(sv[1], true);
+    }
+    return ret;
 }
 
-int connect(int, const struct sockaddr*, socklen_t)
+int connect(int sockfd, const struct sockaddr* addr, socklen_t addrlen)
 {
-    return 0;
+    static std::once_flag once;
+    try
+    {
+        std::call_once(once, []()
+                       {
+                           auto config = pans::Config::Lookup<int>("tcp.connect.timeout", 5000, "TCP connect timeout(ms)");
+                           if (!config)
+                           {
+                               return;
+                           }
+                           int timeout = config->getValue();
+                           pans::s_connect_timeout.store(timeout < 0 ? INVALID64 : static_cast<u64>(timeout), std::memory_order_release);
+                           config->addListener([](const int&, const int& new_value)
+                                               {
+                                                   pans::s_connect_timeout.store(new_value < 0 ? INVALID64 : static_cast<u64>(new_value), std::memory_order_release);
+                                               });
+                       });
+    }
+    catch (...)
+    {}
+    return connect_with_timeout(sockfd, addr, addrlen, pans::s_connect_timeout.load(std::memory_order_acquire));
 }
 
-int accept(int, struct sockaddr*, socklen_t*)
+int accept(int s, struct sockaddr* addr, socklen_t* addrlen)
 {
-    return 0;
+    int fd = pans::DoIO(s, accept_f, pans::IOManager::Event::READ, SO_RCVTIMEO, addr, addrlen);
+    if (fd > 0 && pans::HookRuntimeAvailable())
+    {
+        pans::GetFdContext(fd, true);
+    }
+    return fd;
 }
 
 ssize_t read(int fd, void* buf, size_t count)
@@ -420,9 +593,21 @@ ssize_t sendmsg(int s, const struct msghdr* msg, int flags)
     return pans::DoIO(s, sendmsg_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, flags);
 }
 
-int close(int)
+int close(int fd)
 {
-    return 0;
+    try
+    {
+        pans::FdCtx::ptr ctx = pans::FdManager::Instance().get(fd);
+        if (ctx)
+        {
+            ctx->markClosed();
+            pans::IOManager::CancelFdAcrossManagers(fd);
+        }
+        pans::FdManager::Instance().close(fd);
+    }
+    catch (...)
+    {}
+    return close_f(fd);
 }
 
 int fcntl(int, int, ...)
@@ -435,9 +620,9 @@ int ioctl(int, unsigned long, ...)
     return 0;
 }
 
-int getsockopt(int, int, int, void*, socklen_t*)
+int getsockopt(int sockfd, int level, int optname, void* optvalue, socklen_t* optlen) noexcept
 {
-    return 0;
+    return getsockopt_f(sockfd, level, optname, optvalue, optlen);
 }
 
 int setsockopt(int, int, int, const void*, socklen_t)

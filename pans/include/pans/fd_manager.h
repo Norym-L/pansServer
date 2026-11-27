@@ -47,7 +47,7 @@ public:
 
     [[nodiscard]] int getFd() const noexcept { return m_fd; }
 
-    void markClose() noexcept { m_closed.store(true, std::memory_order_release); }
+    void markClosed() noexcept { m_closed.store(true, std::memory_order_release); }
 
 private:
     void initialize() noexcept;

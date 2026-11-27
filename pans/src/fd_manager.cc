@@ -113,7 +113,7 @@ void FdManager::close(const int fd)
         if (const auto it = m_contexts.find(fd); it != m_contexts.end())
         {
             context = it->second;
-            context->markClose();
+            context->markClosed();
             m_contexts.erase(it);
         }
     }
