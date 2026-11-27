@@ -242,7 +242,7 @@ int WaitForEvent(const int fd, const IOManager::Event event, const u64 timeout_m
         }
         errno = retcode == WaitState::PENDING ? ECANCELED : retcode;
     }
-    catch (const std::bad_alloc)
+    catch (const std::bad_alloc&)
     {
         errno = ENOMEM;
     }
@@ -309,7 +309,7 @@ static ssize_t DoIO(const int fd, OriginFun fun, const IOManager::Event event, c
         }
         return n;
     }
-    catch (const std::bad_alloc)
+    catch (const std::bad_alloc&)
     {
         errno = ENOMEM;
     }
@@ -632,6 +632,7 @@ int setsockopt(int, int, int, const void*, socklen_t)
 
 int connect_with_timeout(int fd, const struct sockaddr* address, socklen_t address_length, u64 timeout_ms)
 {
+    (void) fd; (void) address; (void) address_length; (void) timeout_ms;
     return 0;
 }
 
