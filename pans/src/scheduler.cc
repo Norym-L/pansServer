@@ -7,6 +7,7 @@
 #include <pans/logger/log.h>
 #include <pans/utils/thread_uitls.h>
 #include <pans/scheduler.h>
+#include <pans/hook.h>
 
 namespace pans
 {
@@ -15,6 +16,24 @@ namespace
 const LoggerPtr g_logger = PANS_LOG_NAME("system");
 thread_local Scheduler* t_scheduler = nullptr;
 thread_local Fiber* t_schedulerFiber = nullptr;
+
+class HookStateGuard final
+{
+public:
+    HookStateGuard() noexcept
+        : m_previous(IsHookEnable())
+    {
+        SetHookEnable(true);
+    }
+
+    ~HookStateGuard() noexcept
+    {
+        SetHookEnable(m_previous);
+    }
+
+private:
+    bool m_previous;
+};
 
 [[nodiscard]] std::string WorkerName(const std::string& scheduler_name, const std::size_t index)
 {
@@ -41,9 +60,9 @@ Scheduler::Scheduler(std::size_t threads, const bool use_caller, std::string nam
         m_rootThreadId = GetThreadId();
         m_threadIds.push_back(m_rootThreadId);
         m_rootFiber = std::make_shared<Fiber>([this]()
-            {
-                run();
-            });
+                                              {
+                                                  run();
+                                              });
         t_scheduler = this;
         t_schedulerFiber = m_rootFiber.get();
         if (!m_name.empty())
@@ -94,7 +113,10 @@ void Scheduler::start()
         const auto state = m_rootFiber->getState();
         if (state == Fiber::State::TERM || state == Fiber::State::EXCEPT)
         {
-            m_rootFiber->reset([this]() { run(); });
+            m_rootFiber->reset([this]()
+                               {
+                                   run();
+                               });
         }
         else if (state != Fiber::State::INIT)
         {
@@ -112,10 +134,10 @@ void Scheduler::start()
         for (std::size_t index = 0; index < m_threadCount; ++index)
         {
             m_threads.emplace_back([this, index]()
-                {
-                    SetThreadName(WorkerName(m_name, index));
-                    run();
-                });
+                                   {
+                                       SetThreadName(WorkerName(m_name, index));
+                                       run();
+                                   });
         }
     }
     catch (...)
@@ -138,9 +160,9 @@ void Scheduler::start()
         throw;
     }
     m_condition.wait(lock, [this]()
-                         {
-                             return m_registerWorkers == m_threadCount;
-                         });
+                     {
+                         return m_registerWorkers == m_threadCount;
+                     });
 }
 
 Scheduler::FetchResult Scheduler::fetchTask(const ThreadId current_thread)
@@ -211,6 +233,7 @@ void Scheduler::tickle()
 
 void Scheduler::run()
 {
+    HookStateGuard hookStateGuard;
     Scheduler* const previous_scheduler = t_scheduler;
     Fiber* const previous_scheduler_fiber = t_schedulerFiber;
     setThis();
@@ -223,7 +246,10 @@ void Scheduler::run()
         ++m_registerWorkers;
         m_condition.notify_all();
     }
-    const auto idle_fiber = std::make_shared<Fiber>([this]() { idle(); });
+    const auto idle_fiber = std::make_shared<Fiber>([this]()
+                                                    {
+                                                        idle();
+                                                    });
     Fiber::ptr callback_fiber;
     while (true)
     {
@@ -345,10 +371,9 @@ bool Scheduler::hasRunnableTaskNoLock(const ThreadId current_thread) const
 {
     return std::ranges::any_of(m_tasks,
                                [&](const auto& task)
-                                   {
-                                       return task.valid() && (task.threadId == ANY_THREAD ||
-                                                               task.threadId == current_thread);
-                                   });
+                               {
+                                   return task.valid() && (task.threadId == ANY_THREAD || task.threadId == current_thread);
+                               });
 }
 
 void Scheduler::idle()
@@ -358,9 +383,9 @@ void Scheduler::idle()
     {
         std::unique_lock<std::mutex> lock(m_mutex);
         m_condition.wait(lock, [this, thread_id]()
-                             {
-                                 return hasRunnableTaskNoLock(thread_id) || canStopNoLock();
-                             });
+                         {
+                             return hasRunnableTaskNoLock(thread_id) || canStopNoLock();
+                         });
         lock.unlock();
         if (!canStop())
         {
@@ -431,11 +456,12 @@ void Scheduler::stop()
         if (m_useCaller)
         {
             m_threadIds.erase(std::ranges::remove_if(
-                m_threadIds,
-                [this](const ThreadId id)
-                    {
-                        return id != m_rootThreadId;
-                    }).begin());
+                                  m_threadIds,
+                                  [this](const ThreadId id)
+                                  {
+                                      return id != m_rootThreadId;
+                                  })
+                                  .begin());
         }
         else
         {
@@ -446,10 +472,7 @@ void Scheduler::stop()
 
 bool Scheduler::canStopNoLock() const noexcept
 {
-    return m_autoStop.load(std::memory_order_acquire) &&
-           m_stopping.load(std::memory_order_acquire) &&
-           m_tasks.empty() &&
-           m_activeThreadCount.load(std::memory_order_acquire) == 0;
+    return m_autoStop.load(std::memory_order_acquire) && m_stopping.load(std::memory_order_acquire) && m_tasks.empty() && m_activeThreadCount.load(std::memory_order_acquire) == 0;
 }
 
 void Scheduler::reportFiberFailure(const Fiber::ptr& fiber) const noexcept
@@ -494,11 +517,11 @@ std::ostream& Scheduler::dump(std::ostream& output) const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     output << "[Scheduler name=" << m_name
-        << " workers=" << m_threadCount
-        << " active=" << m_activeThreadCount.load(std::memory_order_acquire)
-        << " idle=" << m_idleThreadCount.load(std::memory_order_acquire)
-        << " stopping=" << m_stopping.load(std::memory_order_acquire)
-        << "]\n\t";
+           << " workers=" << m_threadCount
+           << " active=" << m_activeThreadCount.load(std::memory_order_acquire)
+           << " idle=" << m_idleThreadCount.load(std::memory_order_acquire)
+           << " stopping=" << m_stopping.load(std::memory_order_acquire)
+           << "]\n\t";
     for (std::size_t index = 0; index < m_threadIds.size(); ++index)
     {
         if (index != 0)
