@@ -68,7 +68,7 @@ __attribute__((constructor(101))) void hook_init() noexcept
 
 bool HookRuntimeAvailable() noexcept
 {
-    return IsHookEnable() && IOManager::GetThis() != nullptr && Fiber::GetThis() != nullptr;
+    return IsHookEnable() && IOManager::GetThis() != nullptr && Fiber::Current() != nullptr;
 }
 
 FdCtx::ptr GetFdContext(const int fd, const bool auto_create = false) noexcept
@@ -639,7 +639,7 @@ int fcntl(int fd, int cmd, ...)
         va_end(va);
         int arg = fcntl_f(fd, cmd);
         pans::FdCtx::ptr ctx = pans::GetFdContext(fd);
-        if (arg < 0 || ctx->isClose() || !ctx->isSocket())
+        if (arg < 0 || !ctx || ctx->isClose() || !ctx->isSocket())
         {
             return arg;
         }
@@ -656,6 +656,7 @@ int fcntl(int fd, int cmd, ...)
     case F_SETFD:
     case F_SETOWN:
     case F_SETSIG:
+    case F_SETLEASE:
     case F_NOTIFY:
 #ifdef F_SETPIPE_SZ
     case F_SETPIPE_SZ:
@@ -803,7 +804,7 @@ int connect_with_timeout(int fd, const struct sockaddr* address, socklen_t addre
         }
 
         int ret = pans::WaitForEvent(fd, pans::IOManager::Event::WRITE, timeout_ms, ctx, epoch);
-        if (ret != -1)
+        if (ret != 0)
         {
             return -1;
         }
