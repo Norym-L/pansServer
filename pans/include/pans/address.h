@@ -67,17 +67,17 @@ public:
     [[nodiscard]] static std::shared_ptr<IPAddress> LookupAnyIPAddress(const std::string& host, int family = AF_INET, int type = 0, int protocol = 0);
 
     /**
-     * @brief 获取本机网卡地址
+     * @brief 获取本机网卡地址和子网掩码
      *
-     * @param result 结果集
+     * @param result 结果集 <名称，<地址，子网掩码>>
      * @param family 通讯协议（AF_INET, AF_INET6）
      */
     [[nodiscard]] static bool GetInterfaceAddresses(std::multimap<std::string, std::pair<Address::ptr, u32>>& result, int family = AF_INET);
 
     /**
-     * @brief 获取指定网卡的地址
+     * @brief 获取指定网卡的地址和子网掩码
      *
-     * @param result 结果集
+     * @param result 结果集 <<地址，子网掩码>,...>
      * @param interface 网卡名
      * @param family 通讯协议（AF_INET, AF_INET6）
      */
@@ -216,6 +216,9 @@ public:
 
     std::ostream& insert(std::ostream& os) const override;
 
+    void setAddrLen(u32 v);
+    [[nodiscard]] std::string getPath() const;
+
 private:
     sockaddr_un m_addr;
     socklen_t m_length;
@@ -239,7 +242,7 @@ private:
     sockaddr m_addr;
 }; // class UnknownAddress
 
-std::ostream& operator<<(std::ostream& os, Address& addr);
+std::ostream& operator<<(std::ostream& os, const Address& addr);
 } // namespace pans
 
 #endif // PANS_INCLUDE_PANS_ADDRESS_H
