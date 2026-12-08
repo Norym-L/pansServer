@@ -72,7 +72,7 @@ public:
      * @param result 结果集 <名称，<地址，子网掩码>>
      * @param family 通讯协议（AF_INET, AF_INET6）
      */
-    [[nodiscard]] static bool GetInterfaceAddresses(std::multimap<std::string, std::pair<Address::ptr, u32>>& result, int family = AF_INET);
+    [[nodiscard]] static bool GetInterfaceAddresses(std::multimap<std::string, std::pair<Address::ptr, u32> >& result, int family = AF_INET);
 
     /**
      * @brief 获取指定网卡的地址和子网掩码
@@ -81,7 +81,7 @@ public:
      * @param interface 网卡名
      * @param family 通讯协议（AF_INET, AF_INET6）
      */
-    [[nodiscard]] static bool GetInterfaceAddresses(std::vector<std::pair<Address::ptr, u32>>& result, const std::string& interface, int family = AF_INET);
+    [[nodiscard]] static bool GetInterfaceAddresses(std::vector<std::pair<Address::ptr, u32> >& result, const std::string& interface, int family = AF_INET);
 
     virtual ~Address() noexcept = default;
 
@@ -112,6 +112,9 @@ public:
      * @return IPAddress::ptr ip地址共享指针
      */
     [[nodiscard]] static IPAddress::ptr Create(const char* address, u16 port = 0);
+
+    /** @brief 返回ip地址，不含端口 */
+    [[nodiscard]] virtual std::string toIPString() const = 0;
 
     /**
      * @brief 获取广播地址
@@ -156,22 +159,23 @@ public:
     [[nodiscard]] static IPv4Address::ptr Create(const char* address, u16 port = 0);
 
     IPv4Address(const sockaddr_in& address) noexcept;
-    IPv4Address(const u32 address = INADDR_ANY, const u16 port = 0) noexcept;
+    IPv4Address(u32 address = INADDR_ANY, u16 port = 0) noexcept;
 
     [[nodiscard]] const sockaddr* getAddr() const noexcept override;
     [[nodiscard]] sockaddr* getAddr() noexcept override;
     [[nodiscard]] socklen_t getAddrLen() const noexcept override;
 
     std::ostream& insert(std::ostream& os) const override;
+    [[nodiscard]] std::string toIPString() const override;
 
     [[nodiscard]] IPAddress::ptr broadcastAddress(u32 perfix_len) const override;
     [[nodiscard]] IPAddress::ptr networkAddress(u32 perfix_len) const override;
     [[nodiscard]] IPAddress::ptr subnetMask(u32 perfix_len) const override;
     [[nodiscard]] u16 getPort() const noexcept override;
-    void setPort(u16 v) noexcept override;
+    void setPort(u16 port) noexcept override;
 
 private:
-    sockaddr_in m_addr;
+    sockaddr_in m_addr{};
 }; // class IPv4Address
 
 class IPv6Address : public IPAddress
@@ -179,7 +183,7 @@ class IPv6Address : public IPAddress
 public:
     using ptr = std::shared_ptr<IPv6Address>;
 
-    [[nodiscard]] static IPv6Address::ptr Create(const char* address, u16 prot = 0);
+    [[nodiscard]] static IPv6Address::ptr Create(const char* address, u16 port = 0);
 
     IPv6Address() noexcept;
     IPv6Address(const sockaddr_in6& address) noexcept;
@@ -190,12 +194,13 @@ public:
     [[nodiscard]] socklen_t getAddrLen() const noexcept override;
 
     std::ostream& insert(std::ostream& os) const override;
+    [[nodiscard]] std::string toIPString() const override;
 
     [[nodiscard]] IPAddress::ptr broadcastAddress(u32 perfix_len) const override;
     [[nodiscard]] IPAddress::ptr networkAddress(u32 perfix_len) const override;
     [[nodiscard]] IPAddress::ptr subnetMask(u32 perfix_len) const override;
     [[nodiscard]] u16 getPort() const noexcept override;
-    void setPort(u16 v) noexcept override;
+    void setPort(u16 port) noexcept override;
 
 private:
     sockaddr_in6 m_addr;
@@ -216,7 +221,7 @@ public:
 
     std::ostream& insert(std::ostream& os) const override;
 
-    void setAddrLen(u32 v);
+    void setAddrLen(u32 len);
     [[nodiscard]] std::string getPath() const;
 
 private:
