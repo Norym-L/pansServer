@@ -203,7 +203,7 @@ public:
     void setPort(u16 port) noexcept override;
 
 private:
-    sockaddr_in6 m_addr;
+    sockaddr_in6 m_addr{};
 }; // class IPv6Address
 
 class UnixAddress : public Address
@@ -225,8 +225,8 @@ public:
     [[nodiscard]] std::string getPath() const;
 
 private:
-    sockaddr_un m_addr;
-    socklen_t m_length;
+    sockaddr_un m_addr{};
+    socklen_t m_length{};
 }; // class UnixAddress
 
 class UnknownAddress : public Address
@@ -244,7 +244,7 @@ public:
     std::ostream& insert(std::ostream& os) const override;
 
 private:
-    sockaddr m_addr;
+    sockaddr m_addr{};
 }; // class UnknownAddress
 
 std::ostream& operator<<(std::ostream& os, const Address& addr);
