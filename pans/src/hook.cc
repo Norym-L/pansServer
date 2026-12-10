@@ -1,6 +1,7 @@
 #include <dlfcn.h>
 #include <mutex>
 #include <poll.h>
+#include <sys/ioctl.h>
 
 #include <pans/hook.h>
 #include <pans/fiber.h>
@@ -55,9 +56,9 @@ __attribute__((constructor(101))) void hook_init() noexcept
     try
     {
         std::call_once(once, []()
-                       {
-                           HOOK_FUN(XX)
-                       });
+                           {
+                               HOOK_FUN(XX)
+                           });
     }
     catch (...)
     {
@@ -136,12 +137,12 @@ public:
         : m_iom(iom),
           m_id(iom.registerCancellationAction(
               [tinfo]()
-              {
-                  if (tinfo->claim(ECANCELED))
                   {
-                      tinfo->schedule();
-                  }
-              }))
+                      if (tinfo->claim(ECANCELED))
+                      {
+                          tinfo->schedule();
+                      }
+                  }))
     {}
 
     ~WaitRegistration()
@@ -182,12 +183,12 @@ int WaitForEvent(const int fd, const IOManager::Event event, const u64 timeout_m
             return -1;
         }
         int ret = iom->addEvent(fd, event, [tinfo]()
-                                {
-                                    if (tinfo->claim(tinfo->iom->isShuttingDown() ? ECANCELED : WaitState::READY))
                                     {
-                                        tinfo->schedule();
-                                    }
-                                });
+                                        if (tinfo->claim(tinfo->iom->isShuttingDown() ? ECANCELED : WaitState::READY))
+                                        {
+                                            tinfo->schedule();
+                                        }
+                                    });
         if (ret != 0)
         {
             if (errno == 0)
@@ -202,14 +203,14 @@ int WaitForEvent(const int fd, const IOManager::Event event, const u64 timeout_m
             try
             {
                 timer = iom->addTimer(timeout_ms, [tinfo, fd, event]()
-                                      {
-                                          if (!tinfo->claim(ETIMEDOUT))
                                           {
-                                              return;
-                                          }
-                                          (void) tinfo->iom->cancelEvent(fd, event);
-                                          tinfo->schedule();
-                                      });
+                                              if (!tinfo->claim(ETIMEDOUT))
+                                              {
+                                                  return;
+                                              }
+                                              (void) tinfo->iom->cancelEvent(fd, event);
+                                              tinfo->schedule();
+                                          });
             }
             catch (...)
             {
@@ -255,8 +256,9 @@ int WaitForEvent(const int fd, const IOManager::Event event, const u64 timeout_m
 
 /**
     @brief IO协程操作 */
-template<typename OriginFun, typename... Args>
-static ssize_t DoIO(const int fd, OriginFun fun, const IOManager::Event event, const int timeout_so, Args&&... args) noexcept
+template<typename T, typename OriginFun, typename... Args>
+    requires std::is_same_v<T, int> || std::is_same_v<T, ssize_t>
+T DoIO(const int fd, OriginFun fun, const IOManager::Event event, const int timeout_so, Args&&... args) noexcept
 {
     if (!HookRuntimeAvailable())
     {
@@ -292,7 +294,7 @@ static ssize_t DoIO(const int fd, OriginFun fun, const IOManager::Event event, c
             return -1;
         }
 
-        ssize_t n{0};
+        T n{0};
         do
         {
             n = fun(fd, std::forward<Args>(args)...);
@@ -322,9 +324,9 @@ static ssize_t DoIO(const int fd, OriginFun fun, const IOManager::Event event, c
 
 enum class SleepResult : s8
 {
-    READY = 0,
+    READY    = 0,
     CANCELED = 1,
-    FAILED = 2,
+    FAILED   = 2,
 };
 
 SleepResult WaitForTimer(const Timer::Duration duration) noexcept
@@ -348,12 +350,12 @@ SleepResult WaitForTimer(const Timer::Duration duration) noexcept
             return SleepResult::CANCELED;
         }
         Timer::ptr timer = iom->addTimer(duration, [tinfo]()
-                                         {
-                                             if (tinfo->claim(tinfo->iom->isShuttingDown() ? ECANCELED : WaitState::READY))
                                              {
-                                                 tinfo->schedule();
-                                             }
-                                         });
+                                                 if (tinfo->claim(tinfo->iom->isShuttingDown() ? ECANCELED : WaitState::READY))
+                                                 {
+                                                     tinfo->schedule();
+                                                 }
+                                             });
         tinfo->arm();
         Fiber::YieldToHold(Fiber::WaitReason::Timer);
         (void) timer->cancel();
@@ -370,7 +372,6 @@ SleepResult WaitForTimer(const Timer::Duration duration) noexcept
     }
     return SleepResult::CANCELED;
 }
-
 } // namespace
 
 bool IsHookEnable() noexcept
@@ -382,7 +383,6 @@ void SetHookEnable(const bool enabled) noexcept
 {
     t_hook_enable = enabled;
 }
-
 } // namespace pans
 
 extern "C"
@@ -391,7 +391,7 @@ extern "C"
 HOOK_FUN(XX)
 #undef XX
 
-unsigned int sleep(unsigned int seconds)
+unsigned int sleep(const unsigned int seconds)
 {
     /*返回剩余的时间（单位秒）*/
     if (!pans::HookRuntimeAvailable())
@@ -415,7 +415,7 @@ unsigned int sleep(unsigned int seconds)
     }
 }
 
-int usleep(useconds_t usec)
+int usleep(const useconds_t usec)
 {
     if (!pans::HookRuntimeAvailable())
     {
@@ -473,7 +473,7 @@ int nanosleep(const struct timespec* req, struct timespec* rem)
     }
 }
 
-int socket(int domain, int type, int protocol) noexcept
+int socket(const int domain, const int type, const int protocol) noexcept
 {
     if (!pans::HookRuntimeAvailable())
     {
@@ -488,7 +488,7 @@ int socket(int domain, int type, int protocol) noexcept
     return fd;
 }
 
-int socketpair(int domain, int type, int protocol, int sv[2]) noexcept
+int socketpair(const int domain, const int type, const int protocol, int sv[2]) noexcept
 {
     if (!pans::HookRuntimeAvailable())
     {
@@ -503,34 +503,34 @@ int socketpair(int domain, int type, int protocol, int sv[2]) noexcept
     return ret;
 }
 
-int connect(int sockfd, const struct sockaddr* addr, socklen_t addrlen)
+int connect(const int sockfd, const struct sockaddr* addr, const socklen_t addrlen)
 {
     static std::once_flag once;
     try
     {
         std::call_once(once, []()
-                       {
-                           auto config = pans::Config::Lookup<int>("tcp.connect.timeout", 5000, "TCP connect timeout(ms)");
-                           if (!config)
                            {
-                               return;
-                           }
-                           int timeout = config->getValue();
-                           pans::s_connect_timeout.store(timeout < 0 ? INVALID64 : static_cast<u64>(timeout), std::memory_order_release);
-                           config->addListener([](const int&, const int& new_value)
-                                               {
-                                                   pans::s_connect_timeout.store(new_value < 0 ? INVALID64 : static_cast<u64>(new_value), std::memory_order_release);
-                                               });
-                       });
+                               auto config = pans::Config::Lookup<int>("tcp.connect.timeout", 5000, "TCP connect timeout(ms)");
+                               if (!config)
+                               {
+                                   return;
+                               }
+                               int timeout = config->getValue();
+                               pans::s_connect_timeout.store(timeout < 0 ? INVALID64 : static_cast<u64>(timeout), std::memory_order_release);
+                               config->addListener([](const int&, const int& new_value)
+                                   {
+                                       pans::s_connect_timeout.store(new_value < 0 ? INVALID64 : static_cast<u64>(new_value), std::memory_order_release);
+                                   });
+                           });
     }
     catch (...)
     {}
     return connect_with_timeout(sockfd, addr, addrlen, pans::s_connect_timeout.load(std::memory_order_acquire));
 }
 
-int accept(int s, struct sockaddr* addr, socklen_t* addrlen)
+int accept(const int s, sockaddr* addr, socklen_t* addrlen)
 {
-    int fd = pans::DoIO(s, accept_f, pans::IOManager::Event::READ, SO_RCVTIMEO, addr, addrlen);
+    int fd = pans::DoIO<int>(s, accept_f, pans::IOManager::Event::READ, SO_RCVTIMEO, addr, addrlen);
     if (fd > 0 && pans::HookRuntimeAvailable())
     {
         pans::GetFdContext(fd, true);
@@ -538,62 +538,62 @@ int accept(int s, struct sockaddr* addr, socklen_t* addrlen)
     return fd;
 }
 
-ssize_t read(int fd, void* buf, size_t count)
+ssize_t read(const int fd, void* buf, size_t count)
 {
-    return pans::DoIO(fd, read_f, pans::IOManager::Event::READ, SO_RCVTIMEO, buf, count);
+    return pans::DoIO<ssize_t>(fd, read_f, pans::IOManager::Event::READ, SO_RCVTIMEO, buf, count);
 }
 
-ssize_t readv(int fd, const struct iovec* iov, int iovcnt)
+ssize_t readv(const int fd, const iovec* iov, int iovcnt)
 {
-    return pans::DoIO(fd, readv_f, pans::IOManager::Event::READ, SO_RCVTIMEO, iov, iovcnt);
+    return pans::DoIO<ssize_t>(fd, readv_f, pans::IOManager::Event::READ, SO_RCVTIMEO, iov, iovcnt);
 }
 
-ssize_t recv(int sockfd, void* buf, size_t len, int flags)
+ssize_t recv(const int sockfd, void* buf, size_t len, int flags)
 {
-    return pans::DoIO(sockfd, recv_f, pans::IOManager::Event::READ, SO_RCVTIMEO, buf, len, flags);
+    return pans::DoIO<ssize_t>(sockfd, recv_f, pans::IOManager::Event::READ, SO_RCVTIMEO, buf, len, flags);
 }
 
-ssize_t recvfrom(int sockfd, void* buf, size_t len, int flags, struct sockaddr* src_addr, socklen_t* addrlen)
+ssize_t recvfrom(const int sockfd, void* buf, size_t len, int flags, struct sockaddr* src_addr, socklen_t* addrlen)
 {
-    return pans::DoIO(sockfd, recvfrom_f, pans::IOManager::Event::READ, SO_RCVTIMEO, buf, len, flags, src_addr, addrlen);
+    return pans::DoIO<ssize_t>(sockfd, recvfrom_f, pans::IOManager::Event::READ, SO_RCVTIMEO, buf, len, flags, src_addr, addrlen);
 }
 
-ssize_t recvmsg(int sockfd, struct msghdr* msg, int flags)
+ssize_t recvmsg(const int sockfd, struct msghdr* msg, int flags)
 {
-    return pans::DoIO(sockfd, recvmsg_f, pans::IOManager::Event::READ, SO_RCVTIMEO, msg, flags);
+    return pans::DoIO<ssize_t>(sockfd, recvmsg_f, pans::IOManager::Event::READ, SO_RCVTIMEO, msg, flags);
 }
 
-int recvmmsg(int sockfd, struct mmsghdr* msgvec, unsigned int vlen, int flags, struct timespec* timeout)
+int recvmmsg(const int sockfd, struct mmsghdr* msgvec, unsigned int vlen, int flags, struct timespec* timeout)
 {
-    return pans::DoIO(sockfd, recvmmsg_f, pans::IOManager::Event::READ, SO_RCVTIMEO, msgvec, vlen, flags, timeout);
+    return pans::DoIO<int>(sockfd, recvmmsg_f, pans::IOManager::Event::READ, SO_RCVTIMEO, msgvec, vlen, flags, timeout);
 }
 
-ssize_t write(int fd, const void* buf, size_t count)
+ssize_t write(const int fd, const void* buf, size_t count)
 {
-    return pans::DoIO(fd, write_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, buf, count);
+    return pans::DoIO<ssize_t>(fd, write_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, buf, count);
 }
 
-ssize_t writev(int fd, const struct iovec* iov, int iovcnt)
+ssize_t writev(const int fd, const struct iovec* iov, int iovcnt)
 {
-    return pans::DoIO(fd, writev_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, iov, iovcnt);
+    return pans::DoIO<ssize_t>(fd, writev_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, iov, iovcnt);
 }
 
-ssize_t send(int s, const void* msg, size_t len, int flags)
+ssize_t send(const int s, const void* msg, size_t len, int flags)
 {
-    return pans::DoIO(s, send_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, len, flags);
+    return pans::DoIO<ssize_t>(s, send_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, len, flags);
 }
 
-ssize_t sendto(int s, const void* msg, size_t len, int flags, const struct sockaddr* to, socklen_t tolen)
+ssize_t sendto(const int s, const void* msg, size_t len, int flags, const struct sockaddr* to, socklen_t tolen)
 {
-    return pans::DoIO(s, sendto_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, len, flags, to, tolen);
+    return pans::DoIO<ssize_t>(s, sendto_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, len, flags, to, tolen);
 }
 
-ssize_t sendmsg(int s, const struct msghdr* msg, int flags)
+ssize_t sendmsg(const int s, const msghdr* msg, int flags)
 {
-    return pans::DoIO(s, sendmsg_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, flags);
+    return pans::DoIO<ssize_t>(s, sendmsg_f, pans::IOManager::Event::WRITE, SO_SNDTIMEO, msg, flags);
 }
 
-int close(int fd)
+int close(const int fd)
 {
     try
     {
@@ -610,110 +610,110 @@ int close(int fd)
     return close_f(fd);
 }
 
-int fcntl(int fd, int cmd, ...)
+int fcntl(const int fd, const int cmd, ...)
 {
     va_list va;
     va_start(va, cmd);
     switch (cmd)
     {
-    case F_SETFL:
-    {
-        int arg = va_arg(va, int);
-        va_end(va);
-        pans::FdCtx::ptr ctx = pans::GetFdContext(fd, pans::HookRuntimeAvailable());
-        if (!ctx || ctx->isClose() || !ctx->isSocket())
+        case F_SETFL:
         {
-            return fcntl_f(fd, cmd, arg);
+            int arg = va_arg(va, int);
+            va_end(va);
+            pans::FdCtx::ptr ctx = pans::GetFdContext(fd, pans::HookRuntimeAvailable());
+            if (!ctx || ctx->isClose() || !ctx->isSocket())
+            {
+                return fcntl_f(fd, cmd, arg);
+            }
+            const bool user_nonblock = (arg & O_NONBLOCK) != 0;
+            arg |= O_NONBLOCK;
+            int ret = fcntl_f(fd, arg);
+            if (ret == 0)
+            {
+                ctx->setUserNonBlock(user_nonblock);
+            }
+            return ret;
         }
-        const bool user_nonblock = (arg & O_NONBLOCK) != 0;
-        arg |= O_NONBLOCK;
-        int ret = fcntl_f(fd, arg);
-        if (ret == 0)
+        case F_GETFL:
         {
-            ctx->setUserNonBlock(user_nonblock);
+            va_end(va);
+            int arg = fcntl_f(fd, cmd);
+            pans::FdCtx::ptr ctx = pans::GetFdContext(fd);
+            if (arg < 0 || !ctx || ctx->isClose() || !ctx->isSocket())
+            {
+                return arg;
+            }
+            if (ctx->getUserNonBlock())
+            {
+                return arg | O_NONBLOCK;
+            }
+            return arg & ~O_NONBLOCK;
         }
-        return ret;
-    }
-    case F_GETFL:
-    {
-        va_end(va);
-        int arg = fcntl_f(fd, cmd);
-        pans::FdCtx::ptr ctx = pans::GetFdContext(fd);
-        if (arg < 0 || !ctx || ctx->isClose() || !ctx->isSocket())
-        {
-            return arg;
-        }
-        if (ctx->getUserNonBlock())
-        {
-            return arg | O_NONBLOCK;
-        }
-        return arg & ~O_NONBLOCK;
-    }
-    case F_DUPFD:
+        case F_DUPFD:
 #ifdef F_DUPFD_CLOEXEC
-    case F_DUPFD_CLOEXEC:
+        case F_DUPFD_CLOEXEC:
 #endif
-    case F_SETFD:
-    case F_SETOWN:
-    case F_SETSIG:
-    case F_SETLEASE:
-    case F_NOTIFY:
+        case F_SETFD:
+        case F_SETOWN:
+        case F_SETSIG:
+        case F_SETLEASE:
+        case F_NOTIFY:
 #ifdef F_SETPIPE_SZ
-    case F_SETPIPE_SZ:
+        case F_SETPIPE_SZ:
 #endif
 #ifdef F_ADD_SEALS
-    case F_ADD_SEALS:
+        case F_ADD_SEALS:
 #endif
-    {
-        int arg = va_arg(va, int);
-        va_end(va);
-        return fcntl_f(fd, cmd, arg);
-    }
-    case F_GETFD:
-    case F_GETOWN:
-    case F_GETSIG:
-    case F_GETLEASE:
+        {
+            int arg = va_arg(va, int);
+            va_end(va);
+            return fcntl_f(fd, cmd, arg);
+        }
+        case F_GETFD:
+        case F_GETOWN:
+        case F_GETSIG:
+        case F_GETLEASE:
 #ifdef F_GETPIPE_SZ
-    case F_GETPIPE_SZ:
+        case F_GETPIPE_SZ:
 #endif
 #ifdef F_GET_SEALS
-    case F_GET_SEALS:
+        case F_GET_SEALS:
 #endif
-    {
-        va_end(va);
-        return fcntl_f(fd, cmd);
-    }
-    case F_SETLK:
-    case F_SETLKW:
-    case F_GETLK:
+        {
+            va_end(va);
+            return fcntl_f(fd, cmd);
+        }
+        case F_SETLK:
+        case F_SETLKW:
+        case F_GETLK:
 #ifdef F_OFD_SETLK
-    case F_OFD_SETLK:
-    case F_OFD_SETLKW:
-    case F_OFD_GETLK:
+        case F_OFD_SETLK:
+        case F_OFD_SETLKW:
+        case F_OFD_GETLK:
 #endif
-    {
-        struct flock* arg = va_arg(va, struct flock*);
-        va_end(va);
-        return fcntl_f(fd, cmd, arg);
-    }
+        {
+            struct flock* arg = va_arg(va, struct flock*);
+            va_end(va);
+            return fcntl_f(fd, cmd, arg);
+        }
 #ifdef F_GETOWN_EX
-    case F_GETOWN_EX:
-    case F_SETOWN_EX:
-    {
-        struct f_owner_ex* arg = va_arg(va, struct f_owner_ex*);
-        va_end(va);
-        return fcntl_f(fd, cmd, arg);
-    }
+        case F_GETOWN_EX:
+        case F_SETOWN_EX:
+        {
+            struct f_owner_ex* arg = va_arg(va, struct f_owner_ex*);
+            va_end(va);
+            return fcntl_f(fd, cmd, arg);
+        }
 #endif
-    default:
-    {
-        va_end(va);
-        return fcntl_f(fd, cmd);
-    }
+        default:
+        {
+            va_end(va);
+            return fcntl_f(fd, cmd);
+        }
     }
 }
 
-int ioctl(int fd, unsigned long request, ...)
+int ioctl(const int fd, const unsigned long request, ...)
 {
     va_list va;
     va_start(va, request);
@@ -725,7 +725,7 @@ int ioctl(int fd, unsigned long request, ...)
         auto ctx = pans::GetFdContext(fd, pans::HookRuntimeAvailable());
         if (requested != nullptr && ctx && !ctx->isClose() && ctx->isSocket())
         {
-            const int nonblock = 1;
+            constexpr int nonblock = 1;
             int ret = ioctl_f(fd, request, &nonblock);
             if (ret == 0)
             {
@@ -737,12 +737,12 @@ int ioctl(int fd, unsigned long request, ...)
     return ioctl_f(fd, request, arg);
 }
 
-int getsockopt(int sockfd, int level, int optname, void* optvalue, socklen_t* optlen) noexcept
+int getsockopt(const int sockfd, const int level, const int optname, void* optvalue, socklen_t* optlen) noexcept
 {
     return getsockopt_f(sockfd, level, optname, optvalue, optlen);
 }
 
-int setsockopt(int sockfd, int level, int optname, const void* optval, socklen_t optlen) noexcept
+int setsockopt(const int sockfd, const int level, const int optname, const void* optval, const socklen_t optlen) noexcept
 {
     int ret = setsockopt_f(sockfd, level, optname, optval, optlen);
     if (ret != 0
@@ -756,7 +756,7 @@ int setsockopt(int sockfd, int level, int optname, const void* optval, socklen_t
     auto ctx = pans::GetFdContext(sockfd, pans::HookRuntimeAvailable());
     if (ctx)
     {
-        const timeval* v = static_cast<const timeval*>(optval);
+        const auto* v = static_cast<const timeval*>(optval);
         const u64 seconds = static_cast<u64>(v->tv_sec);
         const u64 micros = static_cast<u64>(v->tv_usec);
         u64 timeout_ms = INVALID64;
@@ -764,15 +764,15 @@ int setsockopt(int sockfd, int level, int optname, const void* optval, socklen_t
         if (seconds != 0 || micros != 0)
         {
             timeout_ms = seconds > (std::numeric_limits<u64>::max() - 999U) / 1000U
-                             ? std::numeric_limits<u64>::max() - 1U
-                             : seconds * 1000U + (micros + 999U) / 1000U;
+                ? std::numeric_limits<u64>::max() - 1U
+                : seconds * 1000U + (micros + 999U) / 1000U;
         }
         ctx->setTimeout(optname, timeout_ms);
     }
     return ret;
 }
 
-int connect_with_timeout(int fd, const struct sockaddr* address, socklen_t address_length, u64 timeout_ms)
+int connect_with_timeout(const int fd, const sockaddr* address, const socklen_t address_length, const u64 timeout_ms)
 {
     if (!pans::HookRuntimeAvailable())
     {
@@ -836,7 +836,6 @@ int connect_with_timeout(int fd, const struct sockaddr* address, socklen_t addre
     }
     return -1;
 }
-
 } // extern "C"
 
 #undef HOOK_FUN

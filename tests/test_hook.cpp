@@ -82,12 +82,12 @@ void test_sock()
         return;
     }
     buff.resize(ret);
-    // LOG_INFO << buff;
+    LOG_INFO << buff;
 }
 
 int main()
 {
-    // test_sleep();
+    test_sleep();
 
     pans::IOManager iom(1, true, "main");
     iom.addTask(test_sock);

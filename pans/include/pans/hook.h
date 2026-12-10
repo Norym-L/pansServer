@@ -1,12 +1,9 @@
 #ifndef PANS_INCLUDE_PANS_HOOK_H
 #define PANS_INCLUDE_PANS_HOOK_H
 
-#include <atomic>
 #include <fcntl.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
-#include <unistd.h>
 
 #include <pans/export.h>
 #include <pans/types.h>

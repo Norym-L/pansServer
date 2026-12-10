@@ -108,6 +108,7 @@ void FdManager::del(const int fd)
 
 void FdManager::close(const int fd)
 {
+    // ReSharper disable once CppJoinDeclarationAndAssignment 把析构移动到锁外，防止析构内部二次加锁
     FdCtx::ptr context;
     {
         std::unique_lock lock(m_mutex);
