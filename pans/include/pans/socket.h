@@ -74,9 +74,9 @@ public:
     [[nodiscard]] virtual bool bind(const Address::ptr& address);
     [[nodiscard]] bool connect(const Address::ptr& address, const u64 timeout_ms = INVALID64) { return connectImpl(address, timeout_ms); };
     [[nodiscard]] bool reconnect(const u64 timeout_ms = INVALID64) { return reconnectImpl(timeout_ms); };
-    [[nodiscard]] bool listen(const int backlog = SOMAXCONN) { return listenImpl(backlog); };
+    [[nodiscard]] bool listen(const int backlog = SOMAXCONN) { return listenImpl(backlog); }; /* backlog 已完成三次握手队列的长度 */
     [[nodiscard]] virtual bool close() noexcept;
-    [[nodiscard]] bool shutdown(int direction = SHUT_RDWR);
+    [[nodiscard]] bool shutdown(int direction = SHUT_RDWR) const;
     [[nodiscard]] ssize_t send(const void* buffer, const size_t length, const int flags = 0) { return sendImpl(buffer, length, flags); }
     [[nodiscard]] ssize_t send(const iovec* buffers, const size_t count, const int flags = 0) { return sendImpl(buffers, count, flags); }
     [[nodiscard]] ssize_t recv(void* buffer, const size_t length, const int flags = 0) { return recvImpl(buffer, length, flags); }
@@ -101,7 +101,7 @@ public:
     [[nodiscard]] ssize_t recvFrom(iovec* buffers, const size_t count, Address::ptr from, const int flags = 0) { return recvFromImpl(buffers, count, std::move(from), flags); };
     /*接受数据并获取来源地址*/
     [[nodiscard]] ssize_t recvFromAny(void* buffer, const size_t length, Address::ptr& from, const int flags = 0) { return recvFromAnyImpl(buffer, length, from, flags); }
-    /*接收多个包*/
+    /**从缓冲区读取多个UDP包 @prama batch_size 每批数量*/
     [[nodiscard]] ssize_t recvFrom(mmsghdr* buffers, const unsigned batch_size, const int flags, timespec* timeout = nullptr) { return recvFromImpl(buffers, batch_size, flags, timeout); }
 
 
@@ -111,17 +111,17 @@ public:
     [[nodiscard]] int getFamily() const noexcept { return m_family; }
     [[nodiscard]] int getType() const noexcept { return m_type; }
     [[nodiscard]] int getProtocol() const noexcept { return m_protocol; }
-    [[nodiscard]] bool isConnected() const noexcept { return m_connect.load(std::memory_order_seq_cst); }
-    [[nodiscard]] bool isVaild() const noexcept { return m_sock.load(std::memory_order_seq_cst) >= 0; }
-    [[nodiscard]] int getSocket() const noexcept { return m_sock.load(std::memory_order_seq_cst); }
+    [[nodiscard]] bool isConnected() const noexcept { return m_connect.load(std::memory_order_acquire); }
+    [[nodiscard]] bool isVaild() const noexcept { return m_sock.load(std::memory_order_acquire) >= 0; }
+    [[nodiscard]] int getSocket() const noexcept { return m_sock.load(std::memory_order_acquire); }
     [[nodiscard]] int getError() const;
 
     virtual std::ostream& dump(std::ostream& os) const;
     [[nodiscard]] virtual std::string toString() const;
-    [[nodiscard]] bool cancelRead();
-    [[nodiscard]] bool cancelWrite();
-    [[nodiscard]] bool cancelAccept();
-    [[nodiscard]] bool cancelAll();
+    [[nodiscard]] bool cancelRead() const;
+    [[nodiscard]] bool cancelWrite() const;
+    [[nodiscard]] bool cancelAccept() const; /*取消监听*/
+    [[nodiscard]] bool cancelAll() const;
 
 private:
     virtual auto connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool;
@@ -135,7 +135,7 @@ private:
     virtual auto sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t;
     virtual auto recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t;
     virtual auto recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t;
-    virtual auto recvFromAnyImpl(void* buffer, size_t length, Address::ptr&, int flags) -> ssize_t;
+    virtual auto recvFromAnyImpl(void* buffer, size_t length, Address::ptr& ftom, int flags) -> ssize_t;
     virtual auto recvFromImpl(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) -> ssize_t;
 
 protected:
@@ -143,7 +143,7 @@ protected:
      * 从内核 三次握手成功队列 上取下 socket，初始化 target 绑定到 socket
      * @param target 目标对象
      */
-    [[nodiscard]] bool acceptInto(Socket& target);
+    [[nodiscard]] bool acceptInto(Socket& target) const;
     [[nodiscard]] virtual bool init(int fd); /*初始化管理生命周期*/
     [[nodiscard]] bool newSock();
     void initSock(); /*初始化属性*/

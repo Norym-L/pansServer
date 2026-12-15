@@ -94,8 +94,12 @@ s64 Socket::getRecvTimeout() const
     return -1;
 }
 
-void Socket::setSendTimeout(const s64 milliseconds)
+void Socket::setSendTimeout(s64 milliseconds)
 {
+    if (milliseconds < 0)
+    {
+        milliseconds = 0;
+    }
     timeval tv{
         .tv_sec  = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
         .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)
@@ -103,8 +107,12 @@ void Socket::setSendTimeout(const s64 milliseconds)
     (void) setOption(SOL_SOCKET, SO_SNDTIMEO, &tv);
 }
 
-void Socket::setRecvTimeout(const s64 milliseconds)
+void Socket::setRecvTimeout(s64 milliseconds)
 {
+    if (milliseconds < 0)
+    {
+        milliseconds = 0;
+    }
     timeval tv{
         .tv_sec  = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
         .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)
@@ -119,7 +127,7 @@ bool Socket::getOption(const int level, const int option, void* value, socklen_t
 
 bool Socket::setOption(const int level, const int option, const void* value, const socklen_t length) const
 {
-    if (::setsockopt(m_sock.load(std::memory_order_seq_cst), level, option, value, length) != 0)
+    if (0 != ::setsockopt(m_sock.load(std::memory_order_seq_cst), level, option, value, length))
     {
         LOG_ERROR << "Socket::setOption sock = " << m_sock << " level = " << level
                   << " option = " << option << " errno = " << errno << " errstr = " << strerror(errno);
@@ -128,33 +136,322 @@ bool Socket::setOption(const int level, const int option, const void* value, con
     return true;
 }
 
-Socket::ptr Socket::accept() {}
-bool Socket::bind(const Address::ptr& address) {}
-bool Socket::close() noexcept {}
-bool Socket::shutdown(int direction) {}
-Address::ptr Socket::getLocalAddress() {}
-Address::ptr Socket::getRemoteAddress() {}
-int Socket::getError() const {}
+Socket::ptr Socket::accept()
+{
+    auto client = std::make_shared<Socket>(m_family, m_type, m_protocol);
+    return acceptInto(*client) ? client : nullptr;
+}
+
+bool Socket::acceptInto(Socket& target) const
+{
+    if (target.isVaild())
+    {
+        errno = EBUSY;
+        return false;
+    }
+    const int listening_fd = getSocket();
+    const int fd = ::accept(listening_fd, nullptr, nullptr);
+    if (fd < 0)
+    {
+        LOG_ERROR << "accept(" << listening_fd << ") error, errno = " << errno << " errstr = " << strerror(errno);
+    }
+    target.m_sock = fd;
+    try
+    {
+        if (target.init(fd))
+        {
+            return true;
+        }
+    }
+    catch (...)
+    {
+        (void) target.close();
+        throw;
+    }
+    (void) target.close();
+    return false;
+}
+
+bool Socket::bind(const Address::ptr& address)
+{
+    if (!validAddress(address) || !newSock())
+    {
+        return false;
+    }
+    if (0 != ::bind(m_sock.load(std::memory_order_acquire), address->getAddr(), address->getAddrLen()))
+    {
+        LOG_ERROR << "bind error, errno = " << errno << " errstr = " << strerror(errno);
+        return false;
+    }
+    if (!getLocalAddress())
+    {
+        return false;
+    }
+    return true;
+}
+
+bool Socket::close() noexcept
+{
+    m_connect.store(false, std::memory_order_release);
+    const int fd = m_sock.exchange(-1, std::memory_order_acq_rel);
+    return fd < 0 || ::close(fd) == 0;
+}
+
+bool Socket::shutdown(const int direction) const
+{
+    return 0 == ::shutdown(m_sock.load(std::memory_order_acquire), direction);
+}
+
+Address::ptr Socket::getLocalAddress()
+{
+    if (!m_localAddress)
+    {
+        sockaddr_storage a{};
+        socklen_t n = sizeof(a);
+        if (0 != ::getsockname(m_sock, reinterpret_cast<sockaddr*>(&a), &n))
+        {
+            LOG_ERROR << "getsockname error sock = " << m_sock.load(std::memory_order_acquire)
+                      << " errno = " << errno << " errstr = " << strerror(errno);
+            return std::make_shared<UnknownAddress>(m_family);
+        }
+        m_localAddress = Address::Create(reinterpret_cast<sockaddr*>(&a), n);
+    }
+    return m_localAddress;
+}
+
+Address::ptr Socket::getRemoteAddress()
+{
+    if (!m_remoteAddress)
+    {
+        sockaddr_storage a{};
+        socklen_t n = sizeof(a);
+        if (0 != ::getpeername(m_sock.load(std::memory_order_acquire), reinterpret_cast<sockaddr*>(&a), &n))
+        {
+            LOG_ERROR << "getpeername error sock = " << m_sock.load(std::memory_order_acquire)
+                      << " errno = " << errno << " errstr = " << strerror(errno);
+            return std::make_shared<UnknownAddress>(m_family);
+        }
+        m_remoteAddress = Address::Create(reinterpret_cast<sockaddr*>(&a), n);
+    }
+    return m_remoteAddress;
+}
+
+int Socket::getError() const
+{
+    int error = 0;
+    return getOption(SOL_SOCKET, SO_ERROR, error) ? error : errno;
+}
+
 std::ostream& Socket::dump(std::ostream& os) const {}
 std::string Socket::toString() const {}
-bool Socket::cancelRead() {}
-bool Socket::cancelWrite() {}
-bool Socket::cancelAccept() {}
-bool Socket::cancelAll() {}
-auto Socket::connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool {}
-auto Socket::reconnectImpl(u64 timeout_ms) -> bool {}
-auto Socket::listenImpl(int backlog) -> bool {}
-auto Socket::sendImpl(const void* buffer, size_t length, int flags) -> ssize_t {}
-auto Socket::sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t {}
-auto Socket::recvImpl(void* buffer, size_t length, int flags) -> ssize_t {}
-auto Socket::recvImpl(iovec* buffers, size_t length, int flags) -> ssize_t {}
-auto Socket::sendToImpl(const void* buffer, size_t length, const Address::ptr& to, int flags) -> ssize_t {}
-auto Socket::sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t {}
-auto Socket::recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t {}
-auto Socket::recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t {}
-auto Socket::recvFromAnyImpl(void* buffer, size_t length, Address::ptr&, int flags) -> ssize_t {}
-auto Socket::recvFromImpl(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) -> ssize_t {}
-bool Socket::acceptInto(Socket& target) {}
+
+bool Socket::cancelRead() const
+{
+    auto ctx = FdManager::Instance().get(m_sock.load(std::memory_order_acquire));
+    if (ctx)
+    {
+        ctx->cancelWait(true); /*取消读事件*/
+    }
+    return IOManager::CancelEventAcrossManagers(m_sock, IOManager::Event::READ);
+}
+
+bool Socket::cancelWrite() const
+{
+    auto ctx = FdManager::Instance().get(m_sock.load(std::memory_order_acquire));
+    if (ctx)
+    {
+        ctx->cancelWait(false); /*取消写事件*/
+    }
+    return IOManager::CancelEventAcrossManagers(m_sock, IOManager::Event::WRITE);
+}
+
+bool Socket::cancelAccept() const
+{
+    return cancelRead();
+}
+
+bool Socket::cancelAll() const
+{
+    const int fd = getSocket();
+    if (auto ctx = FdManager::Instance().get(fd))
+    {
+        ctx->cancelWait(true);
+        ctx->cancelWait(false);
+    }
+    return IOManager::CancelFdAcrossManagers(fd);
+}
+
+auto Socket::connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool
+{
+    if (!validAddress(address) || !newSock())
+    {
+        return false;
+    }
+    if (timeout_ms == INVALID64)
+    {
+        if (0 != ::connect(m_sock, address->getAddr(), address->getAddrLen()))
+        {
+            LOG_ERROR << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
+            << ") timeout = -1 " << "error, errno = " << errno << " errstr = " << strerror(errno);
+            return false;
+        }
+    }
+    else
+    {
+        if (0 != ::connect_with_timeout(m_sock, address->getAddr(), address->getAddrLen(), timeout_ms))
+        {
+            LOG_ERROR << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
+            << ") timeout = " << timeout_ms << " error, errno = " << errno << " errstr = " << strerror(errno);
+            return false;
+        }
+    }
+    m_connect.store(true, std::memory_order_release);
+    m_remoteAddress = address;
+    (void) getRemoteAddress();
+    (void) getLocalAddress();
+    return true;
+}
+
+auto Socket::reconnectImpl(const u64 timeout_ms) -> bool
+{
+    if (!validAddress(m_remoteAddress))
+    {
+        LOG_ERROR << "reconnect failed";
+        return false;
+    }
+    m_localAddress.reset();
+    return connect(m_remoteAddress, timeout_ms);
+}
+
+auto Socket::listenImpl(const int backlog) -> bool
+{
+    if (!isVaild())
+    {
+        LOG_ERROR << "listen sock is unvalid";
+        return false;
+    }
+    if (::listen(m_sock, backlog))
+    {
+        LOG_ERROR << "listen error, errno = " << errno << " errstr = " << strerror(errno);
+        return false;
+    }
+    return true;
+}
+
+auto Socket::sendImpl(const void* buffer, const size_t length, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        return ::send(m_sock.load(std::memory_order_acquire), buffer, length, flags);
+    }
+    return -1;
+}
+
+auto Socket::sendImpl(const iovec* buffers, const size_t length, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        msghdr msg{};
+        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iovlen = length;
+        return ::sendmsg(m_sock, &msg, flags);
+    }
+    return -1;
+}
+
+auto Socket::recvImpl(void* buffer, const size_t length, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        return ::recv(m_sock, buffer, length, flags);
+    }
+    return -1;
+}
+
+auto Socket::recvImpl(iovec* buffers, const size_t length, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        msghdr msg{};
+        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iovlen = length;
+        return recvmsg(m_sock, &msg, flags);
+    }
+    return -1;
+}
+
+auto Socket::sendToImpl(const void* buffer, const size_t length, const Address::ptr& to, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        return ::sendto(m_sock, buffer, length, flags, to->getAddr(), to->getAddrLen());
+    }
+    return -1;
+}
+
+auto Socket::sendToImpl(const iovec* buffers, const size_t count, const Address::ptr& to, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        msghdr msg{};
+        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iovlen = count;
+        msg.msg_name = to->getAddr();
+        msg.msg_namelen = to->getAddrLen();
+        return ::sendmsg(m_sock, &msg, flags);
+    }
+    return -1;
+}
+
+auto Socket::recvFromImpl(void* buffer, const size_t length, const Address::ptr from, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        socklen_t len = from->getAddrLen();
+        return ::recvfrom(m_sock, buffer, length, flags, from->getAddr(), &len);
+    }
+    return -1;
+}
+
+auto Socket::recvFromImpl(iovec* buffers, const size_t count, const Address::ptr from, const int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        msghdr msg{};
+        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iovlen = count;
+        msg.msg_name = from->getAddr();
+        msg.msg_namelen = from->getAddrLen();
+        return ::recvmsg(m_sock, &msg, flags);
+    }
+    return -1;
+}
+
+auto Socket::recvFromAnyImpl(void* buffer, size_t length, Address::ptr& from, int flags) -> ssize_t
+{
+    if (isConnected())
+    {
+        sockaddr_storage storage{};
+        socklen_t len = sizeof(storage);
+        auto ret = ::recvfrom(m_sock, buffer, length, flags, reinterpret_cast<sockaddr*>(&storage), &len);
+        if (ret >= 0)
+        {
+            from = Address::Create(reinterpret_cast<sockaddr*>(&storage), len);
+        }
+        return ret;
+    }
+    return -1;
+}
+
+auto Socket::recvFromImpl(mmsghdr* buffers, const unsigned batch_size, const int flags, timespec* timeout) -> ssize_t
+{
+    if (isConnected())
+    {
+        return recvmmsg(m_sock, buffers, batch_size, flags, timeout);
+    }
+    return -1;
+}
+
 
 bool Socket::init(const int fd)
 {
