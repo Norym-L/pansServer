@@ -242,8 +242,29 @@ int Socket::getError() const
     return getOption(SOL_SOCKET, SO_ERROR, error) ? error : errno;
 }
 
-std::ostream& Socket::dump(std::ostream& os) const {}
-std::string Socket::toString() const {}
+std::ostream& Socket::dump(std::ostream& os) const
+{
+    os << "[socket fd = " << getSocket()
+        << " family = " << m_family
+        << " type = " << m_type
+        << " connected = " << isConnected();
+    if (m_localAddress)
+    {
+        os << " local = " << m_localAddress->toString();
+    }
+    if (m_remoteAddress)
+    {
+        os << " remote = " << m_remoteAddress->toString();
+    }
+    return os << "]";
+}
+
+std::string Socket::toString() const
+{
+    std::ostringstream s;
+    dump(s);
+    return s.str();
+}
 
 bool Socket::cancelRead() const
 {
@@ -281,7 +302,7 @@ bool Socket::cancelAll() const
     return IOManager::CancelFdAcrossManagers(fd);
 }
 
-auto Socket::connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool
+auto Socket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> bool
 {
     if (!validAddress(address) || !newSock())
     {
@@ -427,7 +448,7 @@ auto Socket::recvFromImpl(iovec* buffers, const size_t count, const Address::ptr
     return -1;
 }
 
-auto Socket::recvFromAnyImpl(void* buffer, size_t length, Address::ptr& from, int flags) -> ssize_t
+auto Socket::recvFromAnyImpl(void* buffer, const size_t length, Address::ptr& from, const int flags) -> ssize_t
 {
     if (isConnected())
     {
@@ -506,38 +527,160 @@ bool Socket::validAddress(const Address::ptr& address) const noexcept
 }
 
 
-SSLSocket::ptr SSLSocket::CreateTCP(const Address::ptr& address) {}
-SSLSocket::ptr SSLSocket::CreateTCPSocket_v4() {}
-SSLSocket::ptr SSLSocket::CreateTCPSocket_v6() {}
-SSLSocket::SSLSocket(int family, int type, int protocol) noexcept {}
+SSLSocket::SSLSocket(const int family, const int type, const int protocol) noexcept
+    : Socket(family, type, protocol)
+{}
 
 SSLSocket::~SSLSocket() noexcept
 {
     (void) SSLSocket::close();
 }
 
-Socket::ptr SSLSocket::accept()
+SSLSocket::ptr SSLSocket::CreateTCP(const Address::ptr& address)
 {
-    return Socket::accept();
+    if (!address)
+    {
+        errno = EINVAL;
+        return nullptr;
+    }
+    return std::make_shared<SSLSocket>(address->getFamily());
 }
 
-SSLSocket::ptr SSLSocket::acceptTransport() {}
-bool SSLSocket::acceptHandshake() {}
+SSLSocket::ptr SSLSocket::CreateTCPSocket_v4()
+{
+    return std::make_shared<SSLSocket>(IPv4);
+}
+
+SSLSocket::ptr SSLSocket::CreateTCPSocket_v6()
+{
+    return std::make_shared<SSLSocket>(IPv6);
+}
+
+Socket::ptr SSLSocket::accept()
+{
+    auto session = acceptTransport();
+    if (!session)
+    {
+        return {};
+    }
+    if (!session->acceptHandshake())
+    {
+        (void) session->close();
+        return {};
+    }
+    return session;
+}
+
+SSLSocket::ptr SSLSocket::acceptTransport()
+{
+    auto session = std::make_shared<SSLSocket>(m_family, m_type, m_protocol);
+    session->m_ctx = m_ctx;
+    return acceptInto(*session) ? session : nullptr;
+}
+
+bool SSLSocket::acceptHandshake()
+{
+    if (!isVaild())
+    {
+        errno = ENOTCONN;
+        return false;
+    }
+    if (!m_ssl && !tlsInit())
+    {
+        return false;
+    }
+    ERR_clear_error();
+    const int result = SSL_accept(m_ssl.get());
+    if (result != 1)
+    {
+        const int ssl_error = SSL_get_error(m_ssl.get(), result);
+        LOG_ERROR << "TLS acceptHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();
+        return false;
+    }
+    return true;
+}
 
 bool SSLSocket::close() noexcept
 {
     return Socket::close();
 }
 
-bool SSLSocket::loadCertificates(const std::string& certificate, const std::string& key) {}
-void SSLSocket::setPeerVerification(bool enable, std::string ca_file, std::string server_name) {}
+bool SSLSocket::loadCertificates(const std::string& certificate, const std::string& key)
+{
+    auto context = std::shared_ptr<SSL_CTX>(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+    if (!context)
+    {
+        return false;
+    }
+    if (!SSL_CTX_set_min_proto_version(context.get(), TLS1_2_VERSION)) // 要求最低tls版本为1.2
+    {
+        LOG_ERROR << "Set SSL_CTX min version failed.";
+        return false;
+    }
+    if (SSL_CTX_use_certificate_chain_file(context.get(), certificate.c_str()) != 1)
+    {
+        LOG_ERROR << "SSL_CTX_use_certificate_chain_file(" << certificate << ") error";
+        return false;
+    }
+    if (SSL_CTX_use_PrivateKey_file(context.get(), key.c_str(), SSL_FILETYPE_PEM) != 1)
+    {
+        LOG_ERROR << "SSL_CTX_use_PrivateKey_file(" << key << ") error";
+        return false;
+    }
+    if (SSL_CTX_check_private_key(context.get()) != 1)
+    {
+        LOG_ERROR << "SSL_CTX_check_private_key cert_file = " << certificate
+                  << " key_file = " << key << " failed.";
+        return false;
+    }
+    m_ctx = std::move(context);
+    return true;
+}
+
+void SSLSocket::setPeerVerification(const bool enable, std::string ca_file, std::string server_name)
+{
+    auto config = std::make_unique<ClientVerification>();
+    config->verifyPeer = enable;
+    config->caFile = std::move(ca_file);
+    config->serverName = std::move(server_name);
+    m_clientVerification = std::move(config);
+}
 
 std::ostream& SSLSocket::dump(std::ostream& os) const
 {
     return Socket::dump(os);
 }
 
-auto SSLSocket::connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool {}
+auto SSLSocket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> bool
+{
+    if (m_type != TCP)
+    {
+        errno = EPROTOTYPE;
+        return false;
+    }
+    m_ctx = std::shared_ptr<SSL_CTX>(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+    if (!m_ctx)
+    {
+        errno = ENOMEM;
+        return false;
+    }
+    if (!SSL_CTX_set_min_proto_version(m_ctx.get(), TLS1_2_VERSION))
+    {
+        errno = EPROTO;
+        return false;
+    }
+    if (!Socket::connectImpl(address, timeout_ms))
+    {
+        return false;
+    }
+    if (!tlsInit() || !setVerification() || !connectHandshake())
+    {
+        (void) close();
+        return false;
+    }
+    return true;
+}
+
 auto SSLSocket::sendImpl(const void* buffer, size_t length, int flags) -> ssize_t {}
 auto SSLSocket::sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t {}
 auto SSLSocket::recvImpl(void* buffer, size_t length, int flags) -> ssize_t {}
@@ -546,8 +689,101 @@ auto SSLSocket::sendToImpl(const void* buffer, size_t length, const Address::ptr
 auto SSLSocket::sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t {}
 auto SSLSocket::recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t {}
 auto SSLSocket::recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t {}
-bool SSLSocket::tlsInit() {}
-bool SSLSocket::setVerification() {}
-bool SSLSocket::connectHandshake() {}
-std::ostream operator<<(std::ostream& os, const Socket& socket) {}
+
+bool SSLSocket::tlsInit()
+{
+    if (!m_ctx)
+    {
+        errno = EINVAL;
+        return false;
+    }
+    ERR_clear_error();
+    m_ssl.reset(SSL_new(m_ctx.get()));
+    if (!m_ssl || SSL_set_fd(m_ssl.get(), getSocket()) != 1)
+    {
+        errno = m_ssl ? EPROTO : ENOMEM;
+        m_ssl.reset();
+        LOG_ERROR << "tlsInit failed. errno = " << errno
+                  << " errstr = " << strerror(errno)
+                  << " OpenSSL error = " << ERR_get_error();
+        return false;
+    }
+    SSL_set_mode(m_ssl.get(), SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    return true;
+}
+
+bool SSLSocket::setVerification()
+{
+    if (!m_clientVerification)
+    {
+        m_clientVerification = std::make_unique<ClientVerification>();
+    }
+    const auto& config = *m_clientVerification;
+    SSL_set_verify(m_ssl.get(), config.verifyPeer ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, nullptr);
+    if (config.verifyPeer)
+    {
+        const int loaded = config.caFile.empty()
+            ? SSL_CTX_set_default_verify_paths(m_ctx.get())
+            : SSL_CTX_load_verify_locations(m_ctx.get(), config.caFile.c_str(), nullptr);
+        if (loaded != 1)
+        {
+            errno = EPROTO;
+            return false;
+        }
+    }
+    std::string name = config.serverName;
+    if (name.empty())
+    {
+        if (auto ip = std::dynamic_pointer_cast<IPAddress>(m_remoteAddress))
+        {
+            name = ip->toString();
+        }
+    }
+    if (name.empty())
+    {
+        if (config.verifyPeer)
+        {
+            errno = EINVAL;
+            return false;
+        }
+        return true; // 不需要检查
+    }
+    unsigned char bytes[16];
+    const bool numeric = inet_pton(AF_INET6, name.c_str(), bytes) == 1 || inet_pton(AF_INET, name.c_str(), bytes) == 1;
+    if (!numeric && SSL_set_tlsext_host_name(m_ssl.get(), name.c_str()) != 1)
+    {
+        errno = EPROTO;
+        return false;
+    }
+    if (config.verifyPeer)
+    {
+        const int configured = numeric
+            ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(m_ssl.get()), name.c_str())
+            : SSL_set1_host(m_ssl.get(), name.c_str());
+        if (configured != 1)
+        {
+            errno = EPROTO;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SSLSocket::connectHandshake() const
+{
+    ERR_clear_error();
+    const int result = SSL_connect(m_ssl.get());
+    if (result == 1)
+    {
+        const int ssl_error = SSL_get_error(m_ssl.get(), result);
+        LOG_ERROR << "TLS connectHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();
+        return false;
+    }
+    return true;
+}
+
+std::ostream& operator<<(std::ostream& os, const Socket& socket)
+{
+    return socket.dump(os);
+}
 } // namespace pans

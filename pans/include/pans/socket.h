@@ -123,7 +123,7 @@ public:
     [[nodiscard]] bool cancelAccept() const; /*取消监听*/
     [[nodiscard]] bool cancelAll() const;
 
-private:
+protected:
     virtual auto connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool;
     virtual auto reconnectImpl(u64 timeout_ms) -> bool;
     virtual auto listenImpl(int backlog) -> bool;
@@ -171,16 +171,17 @@ public:
     SSLSocket(int family, int type = TCP, int protocol = 0) noexcept;
     ~SSLSocket() noexcept override;
 
+    [[deprecated("!仅测试! 使用 acceptTransport() 和 acceptHandshake() 防止慢客户端阻塞服务器连接")]]
     [[nodiscard]] Socket::ptr accept() override; /*拆分为两个过程：1.TCP三次握手，2.TSL握手；防止客户端恶意阻塞TSL握手*/
     [[nodiscard]] ptr acceptTransport();         /*获取一个完成三次握手的socket*/
     [[nodiscard]] bool acceptHandshake();        /*TSL握手*/
     [[nodiscard]] bool close() noexcept override;
 
-    [[nodiscard]] bool loadCertificates(const std::string& certificate, const std::string& key); /*加载证书和私钥*/
-    void setPeerVerification(bool enable, std::string ca_file = {}, std::string server_name = {});
+    [[nodiscard]] bool loadCertificates(const std::string& certificate, const std::string& key);   /*加载证书和私钥*/
+    void setPeerVerification(bool enable, std::string ca_file = {}, std::string server_name = {}); /*是否验证服务器证书*/
     std::ostream& dump(std::ostream& os) const override;
 
-private:
+protected:
     auto connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool override;
     auto sendImpl(const void* buffer, size_t length, int flags) -> ssize_t override;
     auto sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t override;
@@ -194,7 +195,7 @@ private:
 private:
     [[nodiscard]] bool tlsInit();         /*设置ssl加密通讯握手上下文*/
     [[nodiscard]] bool setVerification(); /*配置证书验证方式*/
-    [[nodiscard]] bool connectHandshake();
+    [[nodiscard]] bool connectHandshake() const;
 
 private:
     struct ClientVerification
@@ -209,7 +210,7 @@ private:
     std::unique_ptr<ClientVerification> m_clientVerification;
 }; // class SSLSocket
 
-std::ostream operator<<(std::ostream& os, const Socket& socket);
+std::ostream& operator<<(std::ostream& os, const Socket& socket);
 } // namespace pans
 
 #endif //PANS_INCLUDE_PANS_SOCKET_H
