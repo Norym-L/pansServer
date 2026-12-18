@@ -104,7 +104,7 @@ void Socket::setSendTimeout(s64 milliseconds)
         .tv_sec  = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
         .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)
     };
-    (void) setOption(SOL_SOCKET, SO_SNDTIMEO, &tv);
+    (void) setOption(SOL_SOCKET, SO_SNDTIMEO, tv);
 }
 
 void Socket::setRecvTimeout(s64 milliseconds)
@@ -117,7 +117,7 @@ void Socket::setRecvTimeout(s64 milliseconds)
         .tv_sec  = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
         .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)
     };
-    (void) setOption(SOL_SOCKET, SO_RCVTIMEO, &tv);
+    (void) setOption(SOL_SOCKET, SO_RCVTIMEO, tv);
 }
 
 bool Socket::getOption(const int level, const int option, void* value, socklen_t* length) const
@@ -602,6 +602,7 @@ bool SSLSocket::acceptHandshake()
 
 bool SSLSocket::close() noexcept
 {
+    m_ssl.reset();
     return Socket::close();
 }
 
@@ -648,7 +649,8 @@ void SSLSocket::setPeerVerification(const bool enable, std::string ca_file, std:
 
 std::ostream& SSLSocket::dump(std::ostream& os) const
 {
-    return Socket::dump(os);
+    Socket::dump(os);
+    return os << " TLS= " << (m_ssl ? "active" : "inactive");
 }
 
 auto SSLSocket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> bool
@@ -681,14 +683,105 @@ auto SSLSocket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -
     return true;
 }
 
-auto SSLSocket::sendImpl(const void* buffer, size_t length, int flags) -> ssize_t {}
-auto SSLSocket::sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t {}
-auto SSLSocket::recvImpl(void* buffer, size_t length, int flags) -> ssize_t {}
-auto SSLSocket::recvImpl(iovec* buffers, size_t length, int flags) -> ssize_t {}
-auto SSLSocket::sendToImpl(const void* buffer, size_t length, const Address::ptr& to, int flags) -> ssize_t {}
-auto SSLSocket::sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t {}
-auto SSLSocket::recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t {}
-auto SSLSocket::recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t {}
+auto SSLSocket::sendImpl(const void* buffer, const size_t length, int) -> ssize_t
+{
+    if (!m_ssl)
+    {
+        return -1;
+    }
+    return SSL_write(m_ssl.get(), buffer, length);
+}
+
+auto SSLSocket::sendImpl(const iovec* buffers, const size_t length, int) -> ssize_t
+{
+    if (!m_ssl)
+    {
+        return -1;
+    }
+    int total = 0;
+    for (size_t i = 0; i < length; ++i)
+    {
+        int tmp = SSL_write(m_ssl.get(), buffers[i].iov_base, buffers[i].iov_len);
+        if (tmp <= 0)
+        {
+            return tmp;
+        }
+        total += tmp;
+        if (tmp != static_cast<int>(buffers[i].iov_len))
+        {
+            break;
+        }
+    }
+    return total;
+}
+
+auto SSLSocket::recvImpl(void* buffer, const size_t length, int) -> ssize_t
+{
+    if (!m_ssl)
+    {
+        return -1;
+    }
+    return SSL_read(m_ssl.get(), buffer, length);
+}
+
+auto SSLSocket::recvImpl(iovec* buffers, const size_t length, int) -> ssize_t
+{
+    if (!m_ssl)
+    {
+        return -1;
+    }
+    int total = 0;
+    for (size_t i = 0; i < length; ++i)
+    {
+        int tmp = SSL_read(m_ssl.get(), buffers[i].iov_base, buffers[i].iov_len);
+        if (tmp <= 0)
+        {
+            return tmp;
+        }
+        total += tmp;
+        if (tmp != static_cast<int>(buffers[i].iov_len))
+        {
+            break;
+        }
+    }
+    return total;
+}
+
+auto SSLSocket::sendToImpl(const void*, size_t, const Address::ptr&, int) -> ssize_t
+{
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+auto SSLSocket::sendToImpl(const iovec*, size_t, const Address::ptr&, int) -> ssize_t
+{
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+auto SSLSocket::recvFromImpl(void*, size_t, Address::ptr, int) -> ssize_t
+{
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+auto SSLSocket::recvFromImpl(iovec*, size_t, Address::ptr, int) -> ssize_t
+{
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+auto SSLSocket::recvFromAnyImpl(void*, size_t, Address::ptr&, int) -> ssize_t
+{
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+auto SSLSocket::recvFromImpl(mmsghdr*, unsigned, int, timespec*) -> ssize_t
+{
+    errno = EOPNOTSUPP;
+    return -1;
+}
 
 bool SSLSocket::tlsInit()
 {
@@ -773,7 +866,7 @@ bool SSLSocket::connectHandshake() const
 {
     ERR_clear_error();
     const int result = SSL_connect(m_ssl.get());
-    if (result == 1)
+    if (result != 1)
     {
         const int ssl_error = SSL_get_error(m_ssl.get(), result);
         LOG_ERROR << "TLS connectHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();

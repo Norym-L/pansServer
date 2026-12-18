@@ -48,3 +48,6 @@ install(TARGETS pans
 install(TARGETS pans_options EXPORT pansTargets)
 
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+find_package(OpenSSL REQUIRED)
+target_link_libraries(pans PUBLIC OpenSSL::SSL OpenSSL::Crypto)

@@ -67,7 +67,7 @@ public:
         requires std::is_trivially_copyable_v<T>
     [[nodiscard]] bool setOption(const int level, const int option, const T& value)
     {
-        return setOption(level, option, value, sizeof(value));
+        return setOption(level, option, &value, sizeof(value));
     }
 
     [[nodiscard]] virtual ptr accept();
@@ -191,6 +191,8 @@ protected:
     auto sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t override;
     auto recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t override;
     auto recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t override;
+    auto recvFromAnyImpl(void* buffer, size_t length, Address::ptr& ftom, int flags) -> ssize_t override;
+    auto recvFromImpl(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) -> ssize_t override;
 
 private:
     [[nodiscard]] bool tlsInit();         /*设置ssl加密通讯握手上下文*/
