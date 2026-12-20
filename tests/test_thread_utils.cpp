@@ -1,5 +1,6 @@
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <iostream>
 
 #if defined(__linux__)

@@ -1,5 +1,6 @@
 #include "pans/iomanager.h"
 
+#include <unistd.h>
 #include <algorithm>
 #include <cstring>
 #include <ranges>

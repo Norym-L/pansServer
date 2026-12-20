@@ -45,6 +45,8 @@ if (PANS_BUILD_TOOLS)
     add_subdirectory(tools)
 endif ()
 
+target_compile_definitions(pans PRIVATE OPENSSL_SUPPRESS_DEPRECATED) # 删除 OpenSSL 编译警告
+
 set(PANS_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/pans")
 
 configure_package_config_file(

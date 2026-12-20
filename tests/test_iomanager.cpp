@@ -1,5 +1,6 @@
 #include <future>
 #include <fcntl.h>
+#include <unistd.h>
 
 #include <pans/iomanager.h>
 

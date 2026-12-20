@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include <openssl/err.h>
 #include <netinet/tcp.h>
 
@@ -40,7 +41,6 @@ Socket::ptr Socket::CreateTCPSocket_v4()
 {
     return std::make_shared<Socket>(IPv4, TCP);
 }
-
 
 Socket::ptr Socket::CreateTCPSocket_v6()
 {
@@ -101,9 +101,8 @@ void Socket::setSendTimeout(s64 milliseconds)
         milliseconds = 0;
     }
     timeval tv{
-        .tv_sec  = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
-        .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)
-    };
+        .tv_sec = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
+        .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)};
     (void) setOption(SOL_SOCKET, SO_SNDTIMEO, tv);
 }
 
@@ -114,9 +113,8 @@ void Socket::setRecvTimeout(s64 milliseconds)
         milliseconds = 0;
     }
     timeval tv{
-        .tv_sec  = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
-        .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)
-    };
+        .tv_sec = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
+        .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)};
     (void) setOption(SOL_SOCKET, SO_RCVTIMEO, tv);
 }
 
@@ -245,9 +243,9 @@ int Socket::getError() const
 std::ostream& Socket::dump(std::ostream& os) const
 {
     os << "[socket fd = " << getSocket()
-        << " family = " << m_family
-        << " type = " << m_type
-        << " connected = " << isConnected();
+       << " family = " << m_family
+       << " type = " << m_type
+       << " connected = " << isConnected();
     if (m_localAddress)
     {
         os << " local = " << m_localAddress->toString();
@@ -313,7 +311,7 @@ auto Socket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> b
         if (0 != ::connect(m_sock, address->getAddr(), address->getAddrLen()))
         {
             LOG_ERROR << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
-            << ") timeout = -1 " << "error, errno = " << errno << " errstr = " << strerror(errno);
+                      << ") timeout = -1 " << "error, errno = " << errno << " errstr = " << strerror(errno);
             return false;
         }
     }
@@ -322,7 +320,7 @@ auto Socket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> b
         if (0 != ::connect_with_timeout(m_sock, address->getAddr(), address->getAddrLen(), timeout_ms))
         {
             LOG_ERROR << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
-            << ") timeout = " << timeout_ms << " error, errno = " << errno << " errstr = " << strerror(errno);
+                      << ") timeout = " << timeout_ms << " error, errno = " << errno << " errstr = " << strerror(errno);
             return false;
         }
     }
@@ -473,7 +471,6 @@ auto Socket::recvFromImpl(mmsghdr* buffers, const unsigned batch_size, const int
     return -1;
 }
 
-
 bool Socket::init(const int fd)
 {
     FdCtx::ptr ctx = FdManager::Instance().get(fd);
@@ -525,7 +522,6 @@ bool Socket::validAddress(const Address::ptr& address) const noexcept
     }
     return true;
 }
-
 
 SSLSocket::SSLSocket(const int family, const int type, const int protocol) noexcept
     : Socket(family, type, protocol)
@@ -816,8 +812,8 @@ bool SSLSocket::setVerification()
     if (config.verifyPeer)
     {
         const int loaded = config.caFile.empty()
-            ? SSL_CTX_set_default_verify_paths(m_ctx.get())
-            : SSL_CTX_load_verify_locations(m_ctx.get(), config.caFile.c_str(), nullptr);
+                               ? SSL_CTX_set_default_verify_paths(m_ctx.get())
+                               : SSL_CTX_load_verify_locations(m_ctx.get(), config.caFile.c_str(), nullptr);
         if (loaded != 1)
         {
             errno = EPROTO;
@@ -851,8 +847,8 @@ bool SSLSocket::setVerification()
     if (config.verifyPeer)
     {
         const int configured = numeric
-            ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(m_ssl.get()), name.c_str())
-            : SSL_set1_host(m_ssl.get(), name.c_str());
+                                   ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(m_ssl.get()), name.c_str())
+                                   : SSL_set1_host(m_ssl.get(), name.c_str());
         if (configured != 1)
         {
             errno = EPROTO;
