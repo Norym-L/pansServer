@@ -58,7 +58,7 @@ private:
 private:
     std::endian m_byteOrder = std::endian::big; // 缓冲区字节序
     std::vector<char> m_data;
-    size_t m_readPos{0};          // 读起始位置
+    size_t m_readPos{0};          // 有效数据起始位置
     size_t m_writePos{0};         // 写起始位置
     bool m_hasReservation{false}; // 是否准备写入
 }; // class ByteArray
@@ -134,10 +134,100 @@ public:
 
 private:
     ByteArray& m_buffer;
-};
+}; // class BinaryWriter
 
 class BinaryReader
-{};
+{
+public:
+    explicit BinaryReader(const ByteArray& buffer) noexcept
+        : m_data(buffer.readable()), m_byteOrder(buffer.byteOrder())
+    {}
+
+    BinaryReader(const ByteArray& buffer, size_t offset, size_t count = std::dynamic_extent);
+
+    [[nodiscard]] size_t position() const noexcept { return m_position; }
+    [[nodiscard]] size_t remaining() const noexcept { return m_data.size() - m_position; }
+    [[nodiscard]] std::span<const char> readBytes(size_t count);
+    void seek(size_t position);
+    void skip(size_t count);
+    void readBytes(std::span<char> destination);
+
+    template<BinaryInteger T>
+    [[nodiscard]] T readFixedInt()
+    {
+        auto bytes = readBytes(sizeof(T));
+        T value;
+        std::memcpy(&value, bytes.data(), sizeof(T));
+        if constexpr (sizeof(T) > 1)
+        {
+            if (m_byteOrder != std::endian::native)
+            {
+                value = pans::byteswap(value);
+            }
+        }
+        return value;
+    }
+
+    [[nodiscard]] u64 readVarUInt();
+    [[nodiscard]] s64 readVarInt();
+
+    template<BinaryUnsignedInteger T>
+        requires(sizeof(T) <= sizeof(u64))
+    [[nodiscard]] T readVarUInt()
+    {
+        const auto saved_position = m_position;
+        const auto value = readVarUInt();
+        if (value > std::numeric_limits<T>::max())
+        {
+            m_position = saved_position;
+            throw std::invalid_argument("Varint target overflow");
+        }
+        return static_cast<T>(value);
+    }
+
+    template<std::signed_integral T>
+        requires(sizeof(T) <= sizeof(s64))
+    [[nodiscard]] T readVarInt()
+    {
+        const auto saved_position = m_position;
+        const auto value = readVarInt();
+        if (value < std::numeric_limits<T>::min() || value > std::numeric_limits<T>::max())
+        {
+            m_position = saved_position;
+            throw std::invalid_argument("ZigZag target overflow");
+        }
+        return static_cast<T>(value);
+    }
+
+    /**
+        @brief 读取 <长度><内容>
+        "abc" -> 0x30000000abc
+    */
+    [[nodiscard]] std::string_view readString();
+
+    template<std::floating_point T>
+        requires(sizeof(T) == 4 || sizeof(T) == 8)
+    [[nodiscard]] T readFloat()
+    {
+        using U = std::conditional_t<sizeof(T) == 4, u32, u64>;
+        return std::bit_cast<T>(readFixedInt<U>());
+    }
+
+private:
+    std::span<const char> m_data;
+    std::endian m_byteOrder;
+    size_t m_position; // 当前读的位置
+};
+
+namespace bytearray
+{
+[[nodiscard]] std::string ToString(std::span<const char> data);
+[[nodiscard]] std::string ToHexString(std::span<const char> data, size_t bytes_per_line = 0);
+[[nodiscard]] ByteArray ReadFile(const std::filesystem::path& path, size_t max_size = std::numeric_limits<size_t>::max());
+void AppendFromFile(ByteArray& destination, const std::filesystem::path& path, size_t max_size = std::numeric_limits<size_t>::max());
+void WriteFile(const std::filesystem::path& path, std::span<const char> data);
+} // namespace bytearray
+
 } // namespace pans
 
 #endif
