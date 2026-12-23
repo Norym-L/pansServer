@@ -28,6 +28,11 @@ public:
     ByteArray(ByteArray&& other) noexcept;
     ByteArray& operator=(ByteArray&& other) noexcept;
 
+    /**
+     * @brief 获取可读的数据
+     *
+     * @return std::span<const char> 可读的内存
+     */
     [[nodiscard]] std::span<const char> readable() const noexcept
     {
         return std::span<const char>(m_data).subspan(m_readPos, m_writePos - m_readPos);
@@ -37,11 +42,26 @@ public:
     [[nodiscard]] std::endian byteOrder() const noexcept { return m_byteOrder; }
     [[nodiscard]] bool empty() const noexcept { return size() == 0; }
     [[nodiscard]] bool hasReservation() const noexcept { return m_hasReservation; }
+
+    /**
+     * @brief 是否不需要移动或扩容就可以接受数据
+     *
+     * @param count 存入字节数
+     * @return true 不需要移动或扩容
+     * @return false 需要移动或扩容
+     */
     [[nodiscard]] bool acceptable(const size_t count) const noexcept
     {
         return !hasReservation() && count <= m_data.capacity() - m_writePos;
     }
-    [[nodiscard]] std::span<char> perpare(size_t count);
+
+    /**
+     * @brief 准备一块可以存入数据的内存
+     *
+     * @param count 需要的内存大小
+     * @return std::span<char> 可写入数据的内存视图
+     */
+    [[nodiscard]] std::span<char> prepare(size_t count);
     [[nodiscard]] std::span<const char> view(size_t offset, size_t count) const;
     [[nodiscard]] size_t maxSize() const noexcept { return m_data.max_size(); }
 
@@ -52,6 +72,15 @@ public:
 
 private:
     void requireIdle() const;
+
+    /**
+     * @brief 检查 写入的数据 与 写入位置 是否有重叠并返回可安全写入的数据源
+     *
+     * @param source 写入源
+     * @param write_count 写入大小
+     * @param snapshot 外部寄存变量
+     * @return std::span<const char> 可安全写入的数据源
+     */
     [[nodiscard]] std::span<const char> snapshotSource(std::span<const char> source, size_t write_count, std::vector<char>& snapshot) const;
     void swap(ByteArray& other) noexcept;
 
@@ -81,7 +110,7 @@ public:
     template<BinaryInteger T>
     void writeFixedInt(T value)
     {
-        auto target = m_buffer.perpare(sizeof(T));
+        auto target = m_buffer.prepare(sizeof(T));
         if constexpr (sizeof(T) > 1)
         {
             if (m_buffer.byteOrder() != std::endian::native)
@@ -216,7 +245,7 @@ public:
 private:
     std::span<const char> m_data;
     std::endian m_byteOrder;
-    size_t m_position; // 当前读的位置
+    size_t m_position{0}; // 当前读的位置
 };
 
 namespace bytearray
@@ -227,7 +256,6 @@ namespace bytearray
 void AppendFromFile(ByteArray& destination, const std::filesystem::path& path, size_t max_size = std::numeric_limits<size_t>::max());
 void WriteFile(const std::filesystem::path& path, std::span<const char> data);
 } // namespace bytearray
-
 } // namespace pans
 
 #endif

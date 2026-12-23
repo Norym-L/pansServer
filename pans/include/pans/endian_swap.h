@@ -38,7 +38,7 @@ template<std::integral T>
         U value = std::bit_cast<U>(input), result = 0;
         for (size_t i = 0; i < sizeof(T); ++i)
         {
-            result = static_cast<U>(result << 8) | (value & 0xff);
+            result = static_cast<U>((result << 8) | (value & 0xff));
         }
         return std::bit_cast<T>(result);
     }

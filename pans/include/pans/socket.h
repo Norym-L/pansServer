@@ -187,11 +187,17 @@ protected:
     auto sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t override;
     auto recvImpl(void* buffer, size_t length, int flags) -> ssize_t override;
     auto recvImpl(iovec* buffers, size_t length, int flags) -> ssize_t override;
+    [[deprecated("无UDP实现")]]
     auto sendToImpl(const void* buffer, size_t length, const Address::ptr& to, int flags) -> ssize_t override;
+    [[deprecated("无UDP实现")]]
     auto sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t override;
+    [[deprecated("无UDP实现")]]
     auto recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t override;
+    [[deprecated("无UDP实现")]]
     auto recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t override;
+    [[deprecated("无UDP实现")]]
     auto recvFromAnyImpl(void* buffer, size_t length, Address::ptr& ftom, int flags) -> ssize_t override;
+    [[deprecated("无UDP实现")]]
     auto recvFromImpl(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) -> ssize_t override;
 
 private:
