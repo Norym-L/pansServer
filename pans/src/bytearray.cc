@@ -209,31 +209,244 @@ void BinaryWriter::writeVarInt(const s64 value)
     writeVarUInt((bits << 1) ^ (u64(0) - (bits >> 63)));
 }
 
-void BinaryWriter::writeString(std::string_view text) {}
+void BinaryWriter::writeString(std::string_view text)
+{
+    if (text.empty())
+    {
+        return;
+    }
+    using LengthType = std::string_view::size_type;
+    const LengthType length = text.size();
+    m_buffer.requireIdle();
+    const auto count = sizeof(LengthType) + length;
+    if (count > m_buffer.maxSize() - m_buffer.size())
+    {
+        throw std::length_error("ByteArray size limit");
+    }
+    std::vector<char> snapshot;
+    const auto source = m_buffer.snapshotSource(std::span<const char>(text.data(), length), count, snapshot);
+    auto target = m_buffer.prepare(count);
+    auto encoded_length = length;
+    if constexpr (sizeof(LengthType) > 1)
+    {
+        if (m_buffer.byteOrder() != std::endian::native)
+        {
+            encoded_length = pans::byteswap(encoded_length);
+        }
+    }
+    std::memcpy(target.data(), &encoded_length, sizeof(LengthType));
+    std::memcpy(target.data() + sizeof(LengthType), source.data(), source.size());
+    m_buffer.commit(count);
+}
 
-BinaryReader::BinaryReader(const ByteArray& buffer, size_t offset, size_t count) {}
+BinaryReader::BinaryReader(const ByteArray& buffer, size_t offset, size_t count)
+    : m_byteOrder(buffer.byteOrder())
+{
+    if (offset > buffer.size())
+    {
+        throw std::out_of_range("BinaryReader view");
+    }
+    m_data = buffer.view(offset, count == std::dynamic_extent ? buffer.size() - offset : count);
+}
 
-std::span<const char> BinaryReader::readBytes(size_t count) {}
+std::span<const char> BinaryReader::readBytes(size_t count)
+{
+    if (count > remaining())
+    {
+        throw std::out_of_range("Truncated binary input");
+    }
+    auto result = m_data.subspan(m_position, count);
+    m_position += count;
+    return result;
+}
 
-void BinaryReader::seek(size_t position) {}
+void BinaryReader::seek(size_t position)
+{
+    if (position > m_data.size())
+    {
+        throw std::out_of_range("BinaryReader seek");
+    }
+    m_position = position;
+}
 
-void BinaryReader::skip(size_t count) {}
+void BinaryReader::skip(size_t count)
+{
 
-void BinaryReader::readBytes(std::span<char> destination) {}
+    if (count > remaining())
+    {
+        throw std::out_of_range("BinaryReader skip");
+    }
+    m_position += count;
+}
 
-u64 BinaryReader::readVarUInt() {}
+void BinaryReader::readBytes(std::span<char> destination)
+{
+    auto source = readBytes(destination.size());
+    if (!source.empty())
+    {
+        std::memmove(destination.data(), source.data(), source.size());
+    }
+}
 
-s64 BinaryReader::readVarInt() {}
+u64 BinaryReader::readVarUInt()
+{
+    size_t cursor{m_position};
+    u64 value{0};
+    for (unsigned i = 0; i < 10; ++i)
+    {
+        if (cursor >= m_data.size())
+        {
+            throw std::out_of_range("Truncated varint");
+        }
+        const auto byte = static_cast<unsigned char>(m_data[cursor++]);
+        if (i == 9 && byte != 1) // 最后一位只能是 0000-0001
+        {
+            if (byte == 0)
+            {
+                throw std::invalid_argument("Noncanonical varint");
+            }
+            throw std::invalid_argument("Varint overflow");
+        }
+        value |= u64(byte & 0x7f) << (7 * i);
+        if ((byte & 0x80) == 0)
+        {
+            if (i != 0 && byte == 0) // 最后一位不能是全零，没意义（ 大于0的数字 ）
+            {
+                throw std::invalid_argument("Noncanonical varint");
+            }
+            m_position = cursor;
+            return value;
+        }
+    }
+    throw std::invalid_argument("Invalid varint");
+}
 
-std::string_view BinaryReader::readString() {}
+s64 BinaryReader::readVarInt()
+{
+    const auto value = readVarUInt();
+    return std::bit_cast<s64>((value >> 1) ^ (u64(0) - (value & 1)));
+}
 
-std::string bytearray::ToString(std::span<const char> data) {}
+std::string_view BinaryReader::readString()
+{
+    const auto saved_position = m_position;
+    try
+    {
+        const auto length = readFixedInt<std::string_view::size_type>();
+        const auto bytes = readBytes(length);
+        return bytes.empty()
+                   ? std::string_view()
+                   : std::string_view(bytes.data(), bytes.size());
+    }
+    catch (...)
+    {
+        m_position = saved_position;
+        throw;
+    }
+}
 
-std::string bytearray::ToHexString(std::span<const char> data, size_t bytes_per_line) {}
+namespace bytearray
+{
 
-ByteArray bytearray::ReadFile(const std::filesystem::path& path, size_t max_size) {}
+namespace
+{
+constexpr size_t FILE_IO_CHUNK_SIZE = 16 * 1024;
+} // namespace
 
-void bytearray::AppendFromFile(ByteArray& destination, const std::filesystem::path& path, size_t max_size) {}
+std::string ToString(std::span<const char> data)
+{
+    return data.empty() ? std::string{} : std::string(data.data(), data.size());
+}
 
-void bytearray::WriteFile(const std::filesystem::path& path, std::span<const char> data) {}
+std::string ToHexString(std::span<const char> data, size_t bytes_per_line)
+{
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string output;
+    for (size_t i = 0; i < data.size(); ++i)
+    {
+        if (i != 0)
+        {
+            output += bytes_per_line != 0 && i % bytes_per_line == 0 ? '\n' : ' ';
+        }
+        const auto byte = static_cast<unsigned char>(data[i]);
+        output += digits[byte >> 4];
+        output += digits[byte & 0x0f];
+    }
+    return output;
+}
+
+ByteArray ReadFile(const std::filesystem::path& path, size_t max_size)
+{
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream)
+    {
+        throw std::ios_base::failure("Cannot open ByteArray input file");
+    }
+    ByteArray result{std::min(max_size, ByteArray::DEFAULT_SIZE)};
+    std::array<char, FILE_IO_CHUNK_SIZE> chunk;
+    while (true)
+    {
+        stream.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        const auto count = stream.gcount();
+        if (stream.bad() || (stream.fail() && !stream.eof()))
+        {
+            throw std::ios_base::failure("Cannot read ByteArray input file");
+        }
+        const auto bytes = static_cast<size_t>(count);
+        if (bytes > max_size - result.size())
+        {
+            throw std::length_error("ByteArray input file size limit");
+        }
+        result.append(std::span<const char>(chunk).first(bytes));
+        if (stream.eof())
+        {
+            return result;
+        }
+    }
+}
+
+void AppendFromFile(ByteArray& destination, const std::filesystem::path& path, size_t max_size)
+{
+    if (destination.hasReservation())
+    {
+        throw std::logic_error("ByteArray file append: reservation outstanding");
+    }
+    if (destination.size() > max_size)
+    {
+        throw std::length_error("ByteArray file append size limit");
+    }
+    const auto limit = std::min(max_size, destination.maxSize()) - destination.size();
+    if (limit < destination.size())
+    {
+        throw std::length_error("ByteArray file append size limit");
+    }
+    auto input = ReadFile(path, limit);
+    destination.append(input.readable());
+}
+
+void WriteFile(const std::filesystem::path& path, std::span<const char> data)
+{
+    std::ofstream stream{path, std::ios::binary | std::ios::trunc};
+    if (!stream)
+    {
+        throw std::ios_base::failure("Cannot open ByteArray output file");
+    }
+    while (!data.empty())
+    {
+        const auto count = std::min(data.size(), FILE_IO_CHUNK_SIZE);
+        stream.write(data.data(), static_cast<std::streamsize>(count));
+        if (!stream)
+        {
+            throw std::ios_base::failure("Cannot write ByteArray output file");
+        }
+        data = data.subspan(count);
+    }
+    stream.close();
+    if (!stream)
+    {
+        throw std::ios_base::failure("Cannot close ByteArray output file");
+    }
+}
+
+} // namespace bytearray
 } // namespace pans

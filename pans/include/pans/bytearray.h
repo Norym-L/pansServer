@@ -14,6 +14,7 @@ namespace pans
 {
 class ByteArray
 {
+    friend class BinaryWriter;
     friend class BinaryReader;
 
 public:
@@ -41,6 +42,7 @@ public:
     [[nodiscard]] size_t size() const noexcept { return m_writePos - m_readPos; }
     [[nodiscard]] std::endian byteOrder() const noexcept { return m_byteOrder; }
     [[nodiscard]] bool empty() const noexcept { return size() == 0; }
+    /* 检查是否有预留缓冲区没提交 */
     [[nodiscard]] bool hasReservation() const noexcept { return m_hasReservation; }
 
     /**
@@ -175,12 +177,26 @@ public:
     BinaryReader(const ByteArray& buffer, size_t offset, size_t count = std::dynamic_extent);
 
     [[nodiscard]] size_t position() const noexcept { return m_position; }
+    /* 未读字节数 */
     [[nodiscard]] size_t remaining() const noexcept { return m_data.size() - m_position; }
     [[nodiscard]] std::span<const char> readBytes(size_t count);
+    /* 游标跳转 */
     void seek(size_t position);
+    /* 游标后移 */
     void skip(size_t count);
+    /**
+     * @brief 读取数据（读取 destination.size() 长度）
+     *
+     * @param destination 写入目标
+     */
     void readBytes(std::span<char> destination);
 
+    /**
+     * @brief 读取定长整数
+     *
+     * @tparam T 整数的类型
+     * @return T 读取的整数
+     */
     template<BinaryInteger T>
     [[nodiscard]] T readFixedInt()
     {
