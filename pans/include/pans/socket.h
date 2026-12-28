@@ -8,7 +8,6 @@
 #include <openssl/types.h>
 #include <openssl/ssl.h>
 
-
 #include <pans/address.h>
 #include <pans/types.h>
 
@@ -25,9 +24,18 @@ public:
     Socket& operator=(const Socket& other) = delete;
     Socket& operator=(Socket&& other) noexcept = delete;
 
-    enum Type { TCP = SOCK_STREAM, UDP = SOCK_DGRAM, };
+    enum Type
+    {
+        TCP = SOCK_STREAM,
+        UDP = SOCK_DGRAM,
+    };
 
-    enum Family { IPv4 = AF_INET, IPv6 = AF_INET6, UNIX = AF_UNIX, };
+    enum Family
+    {
+        IPv4 = AF_INET,
+        IPv6 = AF_INET6,
+        UNIX = AF_UNIX,
+    };
 
     [[nodiscard]] static ptr CreateTCP(const Address::ptr& address);
     [[nodiscard]] static ptr CreateUDP(const Address::ptr& address);
@@ -72,15 +80,15 @@ public:
 
     [[nodiscard]] virtual ptr accept();
     [[nodiscard]] virtual bool bind(const Address::ptr& address);
-    [[nodiscard]] bool connect(const Address::ptr& address, const u64 timeout_ms = INVALID64) { return connectImpl(address, timeout_ms); };
-    [[nodiscard]] bool reconnect(const u64 timeout_ms = INVALID64) { return reconnectImpl(timeout_ms); };
-    [[nodiscard]] bool listen(const int backlog = SOMAXCONN) { return listenImpl(backlog); }; /* backlog 已完成三次握手队列的长度 */
+    [[nodiscard]] virtual bool connect(const Address::ptr& address, const u64 timeout_ms = INVALID64);
+    [[nodiscard]] virtual bool reconnect(const u64 timeout_ms = INVALID64);
+    [[nodiscard]] virtual bool listen(const int backlog = SOMAXCONN); /* backlog 已完成三次握手队列的长度 */
     [[nodiscard]] virtual bool close() noexcept;
     [[nodiscard]] bool shutdown(int direction = SHUT_RDWR) const;
-    [[nodiscard]] ssize_t send(const void* buffer, const size_t length, const int flags = 0) { return sendImpl(buffer, length, flags); }
-    [[nodiscard]] ssize_t send(const iovec* buffers, const size_t count, const int flags = 0) { return sendImpl(buffers, count, flags); }
-    [[nodiscard]] ssize_t recv(void* buffer, const size_t length, const int flags = 0) { return recvImpl(buffer, length, flags); }
-    [[nodiscard]] ssize_t recv(iovec* buffers, const size_t count, const int flags = 0) { return recvImpl(buffers, count, flags); }
+    [[nodiscard]] virtual ssize_t send(const void* buffer, const size_t length, const int flags = 0);
+    [[nodiscard]] virtual ssize_t send(const iovec* buffers, const size_t count, const int flags = 0);
+    [[nodiscard]] virtual ssize_t recv(void* buffer, const size_t length, const int flags = 0);
+    [[nodiscard]] virtual ssize_t recv(iovec* buffers, const size_t count, const int flags = 0);
 
     template<typename Char, size_t Extent>
         requires std::is_same_v<std::remove_const_t<Char>, char>
@@ -95,15 +103,14 @@ public:
         return recv(data.data(), data.size(), flags);
     }
 
-    [[nodiscard]] ssize_t sendTo(const void* buffer, const size_t length, const Address::ptr& to, const int flags = 0) { return sendToImpl(buffer, length, to, flags); };
-    [[nodiscard]] ssize_t sendTo(const iovec* buffers, const size_t count, const Address::ptr& to, const int flags) { return sendToImpl(buffers, count, to, flags); };
-    [[nodiscard]] ssize_t recvFrom(void* buffer, const size_t length, Address::ptr from, const int flags = 0) { return recvFromImpl(buffer, length, std::move(from), flags); };
-    [[nodiscard]] ssize_t recvFrom(iovec* buffers, const size_t count, Address::ptr from, const int flags = 0) { return recvFromImpl(buffers, count, std::move(from), flags); };
+    [[nodiscard]] virtual ssize_t sendTo(const void* buffer, const size_t length, const Address::ptr& to, const int flags = 0);
+    [[nodiscard]] virtual ssize_t sendTo(const iovec* buffers, const size_t count, const Address::ptr& to, const int flags);
+    [[nodiscard]] virtual ssize_t recvFrom(void* buffer, const size_t length, Address::ptr from, const int flags = 0);
+    [[nodiscard]] virtual ssize_t recvFrom(iovec* buffers, const size_t count, Address::ptr from, const int flags = 0);
     /*接受数据并获取来源地址*/
-    [[nodiscard]] ssize_t recvFromAny(void* buffer, const size_t length, Address::ptr& from, const int flags = 0) { return recvFromAnyImpl(buffer, length, from, flags); }
+    [[nodiscard]] virtual ssize_t recvFromAny(void* buffer, const size_t length, Address::ptr& from, const int flags = 0);
     /**从缓冲区读取多个UDP包 @prama batch_size 每批数量*/
-    [[nodiscard]] ssize_t recvFrom(mmsghdr* buffers, const unsigned batch_size, const int flags, timespec* timeout = nullptr) { return recvFromImpl(buffers, batch_size, flags, timeout); }
-
+    [[nodiscard]] virtual ssize_t recvFrom(mmsghdr* buffers, const unsigned batch_size, const int flags, timespec* timeout = nullptr);
 
     [[nodiscard]] virtual Address::ptr getLocalAddress();
     [[nodiscard]] Address::ptr getRemoteAddress();
@@ -122,21 +129,6 @@ public:
     [[nodiscard]] bool cancelWrite() const;
     [[nodiscard]] bool cancelAccept() const; /*取消监听*/
     [[nodiscard]] bool cancelAll() const;
-
-protected:
-    virtual auto connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool;
-    virtual auto reconnectImpl(u64 timeout_ms) -> bool;
-    virtual auto listenImpl(int backlog) -> bool;
-    virtual auto sendImpl(const void* buffer, size_t length, int flags) -> ssize_t;
-    virtual auto sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t;
-    virtual auto recvImpl(void* buffer, size_t length, int flags) -> ssize_t;
-    virtual auto recvImpl(iovec* buffers, size_t length, int flags) -> ssize_t;
-    virtual auto sendToImpl(const void* buffer, size_t length, const Address::ptr& to, int flags) -> ssize_t;
-    virtual auto sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t;
-    virtual auto recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t;
-    virtual auto recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t;
-    virtual auto recvFromAnyImpl(void* buffer, size_t length, Address::ptr& ftom, int flags) -> ssize_t;
-    virtual auto recvFromImpl(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) -> ssize_t;
 
 protected:
     /**
@@ -172,33 +164,33 @@ public:
     ~SSLSocket() noexcept override;
 
     [[deprecated("!仅测试! 使用 acceptTransport() 和 acceptHandshake() 防止慢客户端阻塞服务器连接")]]
-    [[nodiscard]] Socket::ptr accept() override; /*拆分为两个过程：1.TCP三次握手，2.TSL握手；防止客户端恶意阻塞TSL握手*/
-    [[nodiscard]] ptr acceptTransport();         /*获取一个完成三次握手的socket*/
-    [[nodiscard]] bool acceptHandshake();        /*TSL握手*/
+    [[nodiscard]] Socket::ptr
+    accept() override;                    /*拆分为两个过程：1.TCP三次握手，2.TSL握手；防止客户端恶意阻塞TSL握手*/
+    [[nodiscard]] ptr acceptTransport();  /*获取一个完成三次握手的socket*/
+    [[nodiscard]] bool acceptHandshake(); /*TSL握手*/
     [[nodiscard]] bool close() noexcept override;
 
     [[nodiscard]] bool loadCertificates(const std::string& certificate, const std::string& key);   /*加载证书和私钥*/
     void setPeerVerification(bool enable, std::string ca_file = {}, std::string server_name = {}); /*是否验证服务器证书*/
     std::ostream& dump(std::ostream& os) const override;
 
-protected:
-    auto connectImpl(const Address::ptr& address, u64 timeout_ms) -> bool override;
-    auto sendImpl(const void* buffer, size_t length, int flags) -> ssize_t override;
-    auto sendImpl(const iovec* buffers, size_t length, int flags) -> ssize_t override;
-    auto recvImpl(void* buffer, size_t length, int flags) -> ssize_t override;
-    auto recvImpl(iovec* buffers, size_t length, int flags) -> ssize_t override;
+    bool connect(const Address::ptr& address, u64 timeout_ms) override;
+    ssize_t send(const void* buffer, size_t length, int flags = 0) override;
+    ssize_t send(const iovec* buffers, size_t length, int flags = 0) override;
+    ssize_t recv(void* buffer, size_t length, int flags = 0) override;
+    ssize_t recv(iovec* buffers, size_t length, int flags = 0) override;
     [[deprecated("无UDP实现")]]
-    auto sendToImpl(const void* buffer, size_t length, const Address::ptr& to, int flags) -> ssize_t override;
+    ssize_t sendTo(const void* buffer, size_t length, const Address::ptr& to, int flags) override;
     [[deprecated("无UDP实现")]]
-    auto sendToImpl(const iovec* buffers, size_t count, const Address::ptr& to, int flags) -> ssize_t override;
+    ssize_t sendTo(const iovec* buffers, size_t count, const Address::ptr& to, int flags) override;
     [[deprecated("无UDP实现")]]
-    auto recvFromImpl(void* buffer, size_t length, Address::ptr from, int flags) -> ssize_t override;
+    ssize_t recvFrom(void* buffer, size_t length, Address::ptr from, int flags) override;
     [[deprecated("无UDP实现")]]
-    auto recvFromImpl(iovec* buffers, size_t count, Address::ptr from, int flags) -> ssize_t override;
+    ssize_t recvFrom(iovec* buffers, size_t count, Address::ptr from, int flags) override;
     [[deprecated("无UDP实现")]]
-    auto recvFromAnyImpl(void* buffer, size_t length, Address::ptr& ftom, int flags) -> ssize_t override;
+    ssize_t recvFromAny(void* buffer, size_t length, Address::ptr& ftom, int flags) override;
     [[deprecated("无UDP实现")]]
-    auto recvFromImpl(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) -> ssize_t override;
+    ssize_t recvFrom(mmsghdr* buffers, unsigned batch_size, int flags, timespec* timeout) override;
 
 private:
     [[nodiscard]] bool tlsInit();         /*设置ssl加密通讯握手上下文*/

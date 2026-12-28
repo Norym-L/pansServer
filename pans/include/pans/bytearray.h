@@ -64,11 +64,21 @@ public:
      * @return std::span<char> 可写入数据的内存视图
      */
     [[nodiscard]] std::span<char> prepare(size_t count);
+
+    /**
+     * @brief 获取内存视图
+     *
+     * @param offset 可读内存开始的偏移量
+     * @param count 视图大小
+     * @return std::span<const char> 内存视图
+     */
     [[nodiscard]] std::span<const char> view(size_t offset, size_t count) const;
     [[nodiscard]] size_t maxSize() const noexcept { return m_data.max_size(); }
 
+    /* 提交 */
     void commit(size_t count);
     void append(std::span<const char> data);
+    /* 消费 */
     void consume(size_t count);
     void clear();
 
@@ -213,9 +223,25 @@ public:
         return value;
     }
 
+    /**
+     * @brief 读取变长无符号整数
+     *
+     * @return u64 返回整数统一使用 u64
+     */
     [[nodiscard]] u64 readVarUInt();
+
+    /**
+     * @brief 读取变长有符号整数
+     *
+     * @return s64 返回整数统一使用 s64
+     */
     [[nodiscard]] s64 readVarInt();
 
+     /**
+      * @brief 读取变长无符号整数
+      *
+      * @tparam T 读取类型
+      */
     template<BinaryUnsignedInteger T>
         requires(sizeof(T) <= sizeof(u64))
     [[nodiscard]] T readVarUInt()
@@ -230,6 +256,11 @@ public:
         return static_cast<T>(value);
     }
 
+    /**
+     * @brief 读取变长有符号整数
+     *
+     * @tparam T 读取类型
+     */
     template<std::signed_integral T>
         requires(sizeof(T) <= sizeof(s64))
     [[nodiscard]] T readVarInt()
@@ -250,6 +281,11 @@ public:
     */
     [[nodiscard]] std::string_view readString();
 
+    /**
+     * @brief 读取浮点数
+     *
+     * @tparam T 浮点数类型
+     */
     template<std::floating_point T>
         requires(sizeof(T) == 4 || sizeof(T) == 8)
     [[nodiscard]] T readFloat()
@@ -266,10 +302,47 @@ private:
 
 namespace bytearray
 {
+    /**
+     * @brief 转换成字符串
+     *
+     * @param data 内存视图
+     * @return std::string 字符串
+     */
 [[nodiscard]] std::string ToString(std::span<const char> data);
+
+/**
+ * @brief 转化为 16进制 字符串
+ *
+ * @param data 内存视图
+ * @param bytes_per_line 每行 16进制数 个数
+ * @return std::string 字符串
+ */
 [[nodiscard]] std::string ToHexString(std::span<const char> data, size_t bytes_per_line = 0);
+
+/**
+ * @brief 读取文件
+ *
+ * @param path 文件路径
+ * @param max_size 最大读取字节数（不会大于 ByteArray::DEFAULT_SIZE = 4 * 1024）
+ * @return ByteArray 内存缓冲区
+ */
 [[nodiscard]] ByteArray ReadFile(const std::filesystem::path& path, size_t max_size = std::numeric_limits<size_t>::max());
+
+/**
+ * @brief 向缓冲区添加读取的文件
+ *
+ * @param destination 目标缓冲区
+ * @param path 文件路径
+ * @param max_size 最大读取字节数（不会大于 destination 中空闲的字节数）
+ */
 void AppendFromFile(ByteArray& destination, const std::filesystem::path& path, size_t max_size = std::numeric_limits<size_t>::max());
+
+/**
+ * @brief 将数据写入文件
+ *
+ * @param path 文件路径
+ * @param data 数据内存视图
+ */
 void WriteFile(const std::filesystem::path& path, std::span<const char> data);
 } // namespace bytearray
 } // namespace pans

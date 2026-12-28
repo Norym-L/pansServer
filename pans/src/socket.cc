@@ -73,7 +73,7 @@ Socket::Socket(const int family, const int type, const int protocol) noexcept
 
 Socket::~Socket() noexcept
 {
-    (void) Socket::close();
+    (void)Socket::close();
 }
 
 s64 Socket::getSendTimeout() const
@@ -103,7 +103,7 @@ void Socket::setSendTimeout(s64 milliseconds)
     timeval tv{
         .tv_sec = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
         .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)};
-    (void) setOption(SOL_SOCKET, SO_SNDTIMEO, tv);
+    (void)setOption(SOL_SOCKET, SO_SNDTIMEO, tv);
 }
 
 void Socket::setRecvTimeout(s64 milliseconds)
@@ -115,7 +115,7 @@ void Socket::setRecvTimeout(s64 milliseconds)
     timeval tv{
         .tv_sec = static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
         .tv_usec = static_cast<decltype(timeval::tv_usec)>(milliseconds % 1000 * 1000)};
-    (void) setOption(SOL_SOCKET, SO_RCVTIMEO, tv);
+    (void)setOption(SOL_SOCKET, SO_RCVTIMEO, tv);
 }
 
 bool Socket::getOption(const int level, const int option, void* value, socklen_t* length) const
@@ -127,8 +127,9 @@ bool Socket::setOption(const int level, const int option, const void* value, con
 {
     if (0 != ::setsockopt(m_sock.load(std::memory_order_seq_cst), level, option, value, length))
     {
-        LOG_ERROR << "Socket::setOption sock = " << m_sock << " level = " << level
-                  << " option = " << option << " errno = " << errno << " errstr = " << strerror(errno);
+        LOG_ERROR
+        << "Socket::setOption sock = " << m_sock << " level = " << level
+        << " option = " << option << " errno = " << errno << " errstr = " << strerror(errno);
         return false;
     }
     return true;
@@ -151,7 +152,8 @@ bool Socket::acceptInto(Socket& target) const
     const int fd = ::accept(listening_fd, nullptr, nullptr);
     if (fd < 0)
     {
-        LOG_ERROR << "accept(" << listening_fd << ") error, errno = " << errno << " errstr = " << strerror(errno);
+        LOG_ERROR
+        << "accept(" << listening_fd << ") error, errno = " << errno << " errstr = " << strerror(errno);
     }
     target.m_sock = fd;
     try
@@ -163,10 +165,10 @@ bool Socket::acceptInto(Socket& target) const
     }
     catch (...)
     {
-        (void) target.close();
+        (void)target.close();
         throw;
     }
-    (void) target.close();
+    (void)target.close();
     return false;
 }
 
@@ -178,7 +180,8 @@ bool Socket::bind(const Address::ptr& address)
     }
     if (0 != ::bind(m_sock.load(std::memory_order_acquire), address->getAddr(), address->getAddrLen()))
     {
-        LOG_ERROR << "bind error, errno = " << errno << " errstr = " << strerror(errno);
+        LOG_ERROR
+        << "bind error, errno = " << errno << " errstr = " << strerror(errno);
         return false;
     }
     if (!getLocalAddress())
@@ -208,8 +211,9 @@ Address::ptr Socket::getLocalAddress()
         socklen_t n = sizeof(a);
         if (0 != ::getsockname(m_sock, reinterpret_cast<sockaddr*>(&a), &n))
         {
-            LOG_ERROR << "getsockname error sock = " << m_sock.load(std::memory_order_acquire)
-                      << " errno = " << errno << " errstr = " << strerror(errno);
+            LOG_ERROR
+            << "getsockname error sock = " << m_sock.load(std::memory_order_acquire)
+            << " errno = " << errno << " errstr = " << strerror(errno);
             return std::make_shared<UnknownAddress>(m_family);
         }
         m_localAddress = Address::Create(reinterpret_cast<sockaddr*>(&a), n);
@@ -225,8 +229,9 @@ Address::ptr Socket::getRemoteAddress()
         socklen_t n = sizeof(a);
         if (0 != ::getpeername(m_sock.load(std::memory_order_acquire), reinterpret_cast<sockaddr*>(&a), &n))
         {
-            LOG_ERROR << "getpeername error sock = " << m_sock.load(std::memory_order_acquire)
-                      << " errno = " << errno << " errstr = " << strerror(errno);
+            LOG_ERROR
+            << "getpeername error sock = " << m_sock.load(std::memory_order_acquire)
+            << " errno = " << errno << " errstr = " << strerror(errno);
             return std::make_shared<UnknownAddress>(m_family);
         }
         m_remoteAddress = Address::Create(reinterpret_cast<sockaddr*>(&a), n);
@@ -300,7 +305,7 @@ bool Socket::cancelAll() const
     return IOManager::CancelFdAcrossManagers(fd);
 }
 
-auto Socket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> bool
+bool Socket::connect(const Address::ptr& address, const u64 timeout_ms)
 {
     if (!validAddress(address) || !newSock())
     {
@@ -310,8 +315,9 @@ auto Socket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> b
     {
         if (0 != ::connect(m_sock, address->getAddr(), address->getAddrLen()))
         {
-            LOG_ERROR << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
-                      << ") timeout = -1 " << "error, errno = " << errno << " errstr = " << strerror(errno);
+            LOG_ERROR
+            << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
+            << ") timeout = -1 " << "error, errno = " << errno << " errstr = " << strerror(errno);
             return false;
         }
     }
@@ -319,45 +325,49 @@ auto Socket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> b
     {
         if (0 != ::connect_with_timeout(m_sock, address->getAddr(), address->getAddrLen(), timeout_ms))
         {
-            LOG_ERROR << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
-                      << ") timeout = " << timeout_ms << " error, errno = " << errno << " errstr = " << strerror(errno);
+            LOG_ERROR
+            << "sock = " << m_sock.load(std::memory_order_acquire) << " connect(" << *address
+            << ") timeout = " << timeout_ms << " error, errno = " << errno << " errstr = " << strerror(errno);
             return false;
         }
     }
     m_connect.store(true, std::memory_order_release);
     m_remoteAddress = address;
-    (void) getRemoteAddress();
-    (void) getLocalAddress();
+    (void)getRemoteAddress();
+    (void)getLocalAddress();
     return true;
 }
 
-auto Socket::reconnectImpl(const u64 timeout_ms) -> bool
+bool Socket::reconnect(const u64 timeout_ms)
 {
     if (!validAddress(m_remoteAddress))
     {
-        LOG_ERROR << "reconnect failed";
+        LOG_ERROR
+        << "reconnect failed";
         return false;
     }
     m_localAddress.reset();
     return connect(m_remoteAddress, timeout_ms);
 }
 
-auto Socket::listenImpl(const int backlog) -> bool
+bool Socket::listen(const int backlog)
 {
     if (!isVaild())
     {
-        LOG_ERROR << "listen sock is unvalid";
+        LOG_ERROR
+        << "listen sock is unvalid";
         return false;
     }
     if (::listen(m_sock, backlog))
     {
-        LOG_ERROR << "listen error, errno = " << errno << " errstr = " << strerror(errno);
+        LOG_ERROR
+        << "listen error, errno = " << errno << " errstr = " << strerror(errno);
         return false;
     }
     return true;
 }
 
-auto Socket::sendImpl(const void* buffer, const size_t length, const int flags) -> ssize_t
+ssize_t Socket::send(const void* buffer, const size_t length, const int flags)
 {
     if (isConnected())
     {
@@ -366,19 +376,19 @@ auto Socket::sendImpl(const void* buffer, const size_t length, const int flags) 
     return -1;
 }
 
-auto Socket::sendImpl(const iovec* buffers, const size_t length, const int flags) -> ssize_t
+ssize_t Socket::send(const iovec* buffers, const size_t length, const int flags)
 {
     if (isConnected())
     {
         msghdr msg{};
-        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iov = (iovec*)buffers;
         msg.msg_iovlen = length;
         return ::sendmsg(m_sock, &msg, flags);
     }
     return -1;
 }
 
-auto Socket::recvImpl(void* buffer, const size_t length, const int flags) -> ssize_t
+ssize_t Socket::recv(void* buffer, const size_t length, const int flags)
 {
     if (isConnected())
     {
@@ -387,19 +397,19 @@ auto Socket::recvImpl(void* buffer, const size_t length, const int flags) -> ssi
     return -1;
 }
 
-auto Socket::recvImpl(iovec* buffers, const size_t length, const int flags) -> ssize_t
+ssize_t Socket::recv(iovec* buffers, const size_t length, const int flags)
 {
     if (isConnected())
     {
         msghdr msg{};
-        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iov = (iovec*)buffers;
         msg.msg_iovlen = length;
         return recvmsg(m_sock, &msg, flags);
     }
     return -1;
 }
 
-auto Socket::sendToImpl(const void* buffer, const size_t length, const Address::ptr& to, const int flags) -> ssize_t
+ssize_t Socket::sendTo(const void* buffer, const size_t length, const Address::ptr& to, const int flags)
 {
     if (isConnected())
     {
@@ -408,12 +418,12 @@ auto Socket::sendToImpl(const void* buffer, const size_t length, const Address::
     return -1;
 }
 
-auto Socket::sendToImpl(const iovec* buffers, const size_t count, const Address::ptr& to, const int flags) -> ssize_t
+ssize_t Socket::sendTo(const iovec* buffers, const size_t count, const Address::ptr& to, const int flags)
 {
     if (isConnected())
     {
         msghdr msg{};
-        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iov = (iovec*)buffers;
         msg.msg_iovlen = count;
         msg.msg_name = to->getAddr();
         msg.msg_namelen = to->getAddrLen();
@@ -422,7 +432,7 @@ auto Socket::sendToImpl(const iovec* buffers, const size_t count, const Address:
     return -1;
 }
 
-auto Socket::recvFromImpl(void* buffer, const size_t length, const Address::ptr from, const int flags) -> ssize_t
+ssize_t Socket::recvFrom(void* buffer, const size_t length, const Address::ptr from, const int flags)
 {
     if (isConnected())
     {
@@ -432,12 +442,12 @@ auto Socket::recvFromImpl(void* buffer, const size_t length, const Address::ptr 
     return -1;
 }
 
-auto Socket::recvFromImpl(iovec* buffers, const size_t count, const Address::ptr from, const int flags) -> ssize_t
+ssize_t Socket::recvFrom(iovec* buffers, const size_t count, const Address::ptr from, const int flags)
 {
     if (isConnected())
     {
         msghdr msg{};
-        msg.msg_iov = (iovec*) buffers;
+        msg.msg_iov = (iovec*)buffers;
         msg.msg_iovlen = count;
         msg.msg_name = from->getAddr();
         msg.msg_namelen = from->getAddrLen();
@@ -446,7 +456,7 @@ auto Socket::recvFromImpl(iovec* buffers, const size_t count, const Address::ptr
     return -1;
 }
 
-auto Socket::recvFromAnyImpl(void* buffer, const size_t length, Address::ptr& from, const int flags) -> ssize_t
+ssize_t Socket::recvFromAny(void* buffer, const size_t length, Address::ptr& from, const int flags)
 {
     if (isConnected())
     {
@@ -462,7 +472,7 @@ auto Socket::recvFromAnyImpl(void* buffer, const size_t length, Address::ptr& fr
     return -1;
 }
 
-auto Socket::recvFromImpl(mmsghdr* buffers, const unsigned batch_size, const int flags, timespec* timeout) -> ssize_t
+ssize_t Socket::recvFrom(mmsghdr* buffers, const unsigned batch_size, const int flags, timespec* timeout)
 {
     if (isConnected())
     {
@@ -479,8 +489,8 @@ bool Socket::init(const int fd)
         m_sock.store(fd, std::memory_order_relaxed);
         m_connect.store(true, std::memory_order_seq_cst);
         initSock();
-        (void) getLocalAddress();
-        (void) getRemoteAddress();
+        (void)getLocalAddress();
+        (void)getRemoteAddress();
         return true;
     }
     return false;
@@ -495,7 +505,8 @@ bool Socket::newSock()
     m_sock = ::socket(m_family, m_type | SOCK_CLOEXEC, m_protocol);
     if (!isVaild())
     {
-        LOG_ERROR << "Socket::newSock() error, errno = " << errno << " errstr = " << strerror(errno);
+        LOG_ERROR
+        << "Socket::newSock() error, errno = " << errno << " errstr = " << strerror(errno);
         return false;
     }
     initSock();
@@ -505,10 +516,10 @@ bool Socket::newSock()
 void Socket::initSock()
 {
     int one = 1;
-    (void) setOption(SOL_SOCKET, SO_REUSEADDR, &one);
+    (void)setOption(SOL_SOCKET, SO_REUSEADDR, &one);
     if (m_type == TCP && m_family != UNIX)
     {
-        (void) setOption(IPPROTO_TCP, TCP_NODELAY, &one); /* TCP_NODELAY 关闭 Nagle 算法，始数据立刻发送 */
+        (void)setOption(IPPROTO_TCP, TCP_NODELAY, &one); /* TCP_NODELAY 关闭 Nagle 算法，始数据立刻发送 */
     }
 }
 
@@ -516,7 +527,8 @@ bool Socket::validAddress(const Address::ptr& address) const noexcept
 {
     if (!address || address->getFamily() != m_family)
     {
-        LOG_ERROR << "invalid address family, expected = " << m_family << ", actual = " << (address ? address->getFamily() : -1);
+        LOG_ERROR
+        << "invalid address family, expected = " << m_family << ", actual = " << (address ? address->getFamily() : -1);
         errno = EAFNOSUPPORT;
         return false;
     }
@@ -529,7 +541,7 @@ SSLSocket::SSLSocket(const int family, const int type, const int protocol) noexc
 
 SSLSocket::~SSLSocket() noexcept
 {
-    (void) SSLSocket::close();
+    (void)SSLSocket::close();
 }
 
 SSLSocket::ptr SSLSocket::CreateTCP(const Address::ptr& address)
@@ -561,7 +573,7 @@ Socket::ptr SSLSocket::accept()
     }
     if (!session->acceptHandshake())
     {
-        (void) session->close();
+        (void)session->close();
         return {};
     }
     return session;
@@ -590,7 +602,8 @@ bool SSLSocket::acceptHandshake()
     if (result != 1)
     {
         const int ssl_error = SSL_get_error(m_ssl.get(), result);
-        LOG_ERROR << "TLS acceptHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();
+        LOG_ERROR
+        << "TLS acceptHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();
         return false;
     }
     return true;
@@ -611,23 +624,27 @@ bool SSLSocket::loadCertificates(const std::string& certificate, const std::stri
     }
     if (!SSL_CTX_set_min_proto_version(context.get(), TLS1_2_VERSION)) // 要求最低tls版本为1.2
     {
-        LOG_ERROR << "Set SSL_CTX min version failed.";
+        LOG_ERROR
+        << "Set SSL_CTX min version failed.";
         return false;
     }
     if (SSL_CTX_use_certificate_chain_file(context.get(), certificate.c_str()) != 1)
     {
-        LOG_ERROR << "SSL_CTX_use_certificate_chain_file(" << certificate << ") error";
+        LOG_ERROR
+        << "SSL_CTX_use_certificate_chain_file(" << certificate << ") error";
         return false;
     }
     if (SSL_CTX_use_PrivateKey_file(context.get(), key.c_str(), SSL_FILETYPE_PEM) != 1)
     {
-        LOG_ERROR << "SSL_CTX_use_PrivateKey_file(" << key << ") error";
+        LOG_ERROR
+        << "SSL_CTX_use_PrivateKey_file(" << key << ") error";
         return false;
     }
     if (SSL_CTX_check_private_key(context.get()) != 1)
     {
-        LOG_ERROR << "SSL_CTX_check_private_key cert_file = " << certificate
-                  << " key_file = " << key << " failed.";
+        LOG_ERROR
+        << "SSL_CTX_check_private_key cert_file = " << certificate
+        << " key_file = " << key << " failed.";
         return false;
     }
     m_ctx = std::move(context);
@@ -649,7 +666,7 @@ std::ostream& SSLSocket::dump(std::ostream& os) const
     return os << " TLS= " << (m_ssl ? "active" : "inactive");
 }
 
-auto SSLSocket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -> bool
+bool SSLSocket::connect(const Address::ptr& address, const u64 timeout_ms)
 {
     if (m_type != TCP)
     {
@@ -667,19 +684,19 @@ auto SSLSocket::connectImpl(const Address::ptr& address, const u64 timeout_ms) -
         errno = EPROTO;
         return false;
     }
-    if (!Socket::connectImpl(address, timeout_ms))
+    if (!Socket::connect(address, timeout_ms))
     {
         return false;
     }
     if (!tlsInit() || !setVerification() || !connectHandshake())
     {
-        (void) close();
+        (void)close();
         return false;
     }
     return true;
 }
 
-auto SSLSocket::sendImpl(const void* buffer, const size_t length, int) -> ssize_t
+ssize_t SSLSocket::send(const void* buffer, const size_t length, int)
 {
     if (!m_ssl)
     {
@@ -688,7 +705,7 @@ auto SSLSocket::sendImpl(const void* buffer, const size_t length, int) -> ssize_
     return SSL_write(m_ssl.get(), buffer, length);
 }
 
-auto SSLSocket::sendImpl(const iovec* buffers, const size_t length, int) -> ssize_t
+ssize_t SSLSocket::send(const iovec* buffers, const size_t length, int)
 {
     if (!m_ssl)
     {
@@ -711,7 +728,7 @@ auto SSLSocket::sendImpl(const iovec* buffers, const size_t length, int) -> ssiz
     return total;
 }
 
-auto SSLSocket::recvImpl(void* buffer, const size_t length, int) -> ssize_t
+ssize_t SSLSocket::recv(void* buffer, const size_t length, int)
 {
     if (!m_ssl)
     {
@@ -720,7 +737,7 @@ auto SSLSocket::recvImpl(void* buffer, const size_t length, int) -> ssize_t
     return SSL_read(m_ssl.get(), buffer, length);
 }
 
-auto SSLSocket::recvImpl(iovec* buffers, const size_t length, int) -> ssize_t
+ssize_t SSLSocket::recv(iovec* buffers, const size_t length, int)
 {
     if (!m_ssl)
     {
@@ -743,37 +760,37 @@ auto SSLSocket::recvImpl(iovec* buffers, const size_t length, int) -> ssize_t
     return total;
 }
 
-auto SSLSocket::sendToImpl(const void*, size_t, const Address::ptr&, int) -> ssize_t
+ssize_t SSLSocket::sendTo(const void*, size_t, const Address::ptr&, int)
 {
     errno = EOPNOTSUPP;
     return -1;
 }
 
-auto SSLSocket::sendToImpl(const iovec*, size_t, const Address::ptr&, int) -> ssize_t
+ssize_t SSLSocket::sendTo(const iovec*, size_t, const Address::ptr&, int)
 {
     errno = EOPNOTSUPP;
     return -1;
 }
 
-auto SSLSocket::recvFromImpl(void*, size_t, Address::ptr, int) -> ssize_t
+ssize_t SSLSocket::recvFrom(void*, size_t, Address::ptr, int)
 {
     errno = EOPNOTSUPP;
     return -1;
 }
 
-auto SSLSocket::recvFromImpl(iovec*, size_t, Address::ptr, int) -> ssize_t
+ssize_t SSLSocket::recvFrom(iovec*, size_t, Address::ptr, int)
 {
     errno = EOPNOTSUPP;
     return -1;
 }
 
-auto SSLSocket::recvFromAnyImpl(void*, size_t, Address::ptr&, int) -> ssize_t
+ssize_t SSLSocket::recvFromAny(void*, size_t, Address::ptr&, int)
 {
     errno = EOPNOTSUPP;
     return -1;
 }
 
-auto SSLSocket::recvFromImpl(mmsghdr*, unsigned, int, timespec*) -> ssize_t
+ssize_t SSLSocket::recvFrom(mmsghdr*, unsigned, int, timespec*)
 {
     errno = EOPNOTSUPP;
     return -1;
@@ -792,9 +809,10 @@ bool SSLSocket::tlsInit()
     {
         errno = m_ssl ? EPROTO : ENOMEM;
         m_ssl.reset();
-        LOG_ERROR << "tlsInit failed. errno = " << errno
-                  << " errstr = " << strerror(errno)
-                  << " OpenSSL error = " << ERR_get_error();
+        LOG_ERROR
+        << "tlsInit failed. errno = " << errno
+        << " errstr = " << strerror(errno)
+        << " OpenSSL error = " << ERR_get_error();
         return false;
     }
     SSL_set_mode(m_ssl.get(), SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
@@ -865,7 +883,8 @@ bool SSLSocket::connectHandshake() const
     if (result != 1)
     {
         const int ssl_error = SSL_get_error(m_ssl.get(), result);
-        LOG_ERROR << "TLS connectHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();
+        LOG_ERROR
+        << "TLS connectHandshake failed, SSL error = " << ssl_error << " OpenSSL error = " << ERR_get_error();
         return false;
     }
     return true;

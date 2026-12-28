@@ -32,7 +32,7 @@ struct TcpServerConf
 
     [[nodiscard]] bool isValid() const noexcept;
     [[nodiscard]] bool operator==(const TcpServerConf&) const = default;
-};
+}; // struct TcpServerConf
 
 template<>
 class ConfigConvert<TcpServerConf>
@@ -40,7 +40,7 @@ class ConfigConvert<TcpServerConf>
 public:
     [[nodiscard]] static TcpServerConf FromNode(const YAML::Node& node);
     [[nodiscard]] static YAML::Node ToNode(const TcpServerConf& value);
-};
+}; // template ConfigConvert<TcpServerConf>
 
 class PANS_API TcpServer : public std::enable_shared_from_this<TcpServer>
 {
@@ -64,9 +64,17 @@ public:
     TcpServer& operator=(const TcpServer& other) = delete;
     TcpServer& operator=(TcpServer&& other) noexcept = delete;
 
-    [[nodiscard]] virtual bool bind(Address::ptr address, bool ssl);
     /**
-     * 绑定一组地址
+     * @brief 绑定地址
+     *
+     * @param address 地址
+     * @param ssl 是否开启 tls 加密
+     */
+    [[nodiscard]] virtual bool bind(Address::ptr address, bool ssl);
+
+    /**
+     * @brief 绑定一组地址
+     *
      * @param addresses 需要绑定的地址
      * @param fails 绑定失败的地址
      * @param ssl 是否启动 tls 加密
@@ -124,8 +132,8 @@ private:
     std::atomic<State> m_state{State::Stopped};
     std::atomic<s64> m_recvTimeout{120000};
     std::shared_future<void> m_stopFuture;
-};
+}; // class TcpServer
 
-}
+} // namespace pans
 
 #endif //PAMS_INCLUDE_PANS_TCP_SERVER_H
