@@ -123,12 +123,16 @@ protected:
 private:
     struct RunTime;
 
+    void dispatchClient(const std::shared_ptr<RunTime>& runtime, Socket::ptr client);
+    void finishTask(const std::shared_ptr<RunTime>& runtime);
+    void completeRuntimeLocked(const std::shared_ptr<RunTime>& runtime);
+
 private:
     mutable std::mutex m_mutex;
     std::vector<Socket::ptr> m_listenSocks;
     std::shared_ptr<RunTime> m_runTime;
     TcpServerConf::ptr m_conf;
-    std::string name{"pans"};
+    std::string m_name{"pans"};
     std::atomic<State> m_state{State::Stopped};
     std::atomic<s64> m_recvTimeout{120000};
     std::shared_future<void> m_stopFuture;
