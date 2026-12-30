@@ -130,7 +130,7 @@ private:
 private:
     mutable std::mutex m_mutex;
     std::vector<Socket::ptr> m_listenSocks;
-    std::shared_ptr<RunTime> m_runTime;
+    std::shared_ptr<RunTime> m_runtime;
     TcpServerConf::ptr m_conf;
     std::string m_name{"pans"};
     std::atomic<State> m_state{State::Stopped};

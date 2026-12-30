@@ -171,16 +171,96 @@ bool TcpServer::bind(const std::vector<Address::ptr>& addresses, std::vector<Add
 
 bool TcpServer::loadCertificates(const std::string& cert_file, const std::string& key_file)
 {
+    std::lock_guard lock(m_mutex);
+    for (const auto& i : m_listenSocks)
+    {
+        if (auto tls = std::dynamic_pointer_cast<SSLSocket>(i))
+        {
+            if (!tls->loadCertificates(cert_file, key_file))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
+
 bool TcpServer::start()
 {
+    auto self = weak_from_this().lock(); // shared_from_this() 会抛异常
+    if (!self)
+    {
+        errno = EINVAL;
+        return false;
+    }
+    bool succeed{true};
+    std::lock_guard lock(m_mutex);
+    if (getState() == State::Running)
+    {
+        return true;
+    }
+    if (getState() == State::Stopping)
+    {
+        errno = EBUSY;
+        return false;
+    }
+    // (getState() == State::Stopped)
+    auto runtime = std::make_shared<RunTime>();
+    m_runtime = runtime;
+    m_stopFuture = runtime->future;
+    m_state.store(State::Running, std::memory_order_release);
+    for (const auto& sock : m_listenSocks)
+    {
+        ++runtime->tasks;
+        try
+        {
+            m_acceptWorker->addTask(
+                [self, runtime, sock]()
+                {
+                    try
+                    {
+                        self->startAccept(sock);
+                    }
+                    catch (...)
+                    {
+                        LOG_ERROR
+                        << "TcpServer accept exception errno = " << EIO << " errstr = " << strerror(EIO);
+                    }
+                    {
+                        std::lock_guard shutdown_lock(runtime->shutdownMutex);
+                        (void)sock->close();
+                    }
+                    self->finishTask(runtime);
+                });
+        }
+        catch (...)
+        {
+            --runtime->tasks;
+            succeed = false;
+            break;
+        }
+    }
+    if (!succeed)
+    {
+        if (runtime->tasks == 0)
+        {
+            completeRuntimeLocked(runtime);
+        }
+
+        stop();
+        errno = ENOMEM;
+    }
+    return succeed;
 }
+
 bool TcpServer::stop()
 {
 }
+
 std::shared_future<void> TcpServer::getStopFuture() const
 {
 }
+
 bool TcpServer::setRecvTimeout(s64 milliseconds)
 {
 }
@@ -213,6 +293,37 @@ void TcpServer::handleClient(Socket::ptr client)
 }
 void TcpServer::startAccept(Socket::ptr sock)
 {
+    std::shared_ptr<RunTime> runtime;
+    {
+        std::lock_guard lock(m_mutex);
+        runtime = m_runtime;
+    }
+    constexpr u32 INIT_DELAY = 1000U;
+    constexpr u32 MAX_DELAY = 1000000U;
+    u32 delay = INIT_DELAY; // 如果出现文件描述符冲突，应该让出 delay 的 CPU 时间
+    while (!shouldStop())
+    {
+        Socket::ptr client;
+        if (auto tls = std::dynamic_pointer_cast<SSLSocket>(sock))
+        {
+            client = tls->acceptTransport();
+        }
+        else
+        {
+            client = sock->accept();
+        }
+        if (client)
+        {
+            delay = INIT_DELAY;
+            dispatchClient(runtime, std::move(client));
+            continue;
+        }
+        if (errno == EMFILE)
+        {
+            (void)::usleep(delay);
+            delay = std::min(delay * 2, MAX_DELAY);
+        }
+    }
 }
 
 Socket::ptr TcpServer::createSocket(const Address::ptr& address, bool ssl)
@@ -223,7 +334,70 @@ Socket::ptr TcpServer::createSocket(const Address::ptr& address, bool ssl)
 
 void TcpServer::dispatchClient(const std::shared_ptr<RunTime>& runtime, Socket::ptr client)
 {
+    auto self = shared_from_this();
+    {
+        std::lock_guard lock(m_mutex);
+        if (runtime->stopping)
+        {
+            (void)client->close();
+            return;
+        }
+        runtime->clients.emplace(client.get(), client);
+        ++runtime->tasks;
+    }
+    try
+    {
+        client->setRecvTimeout(getRecvTimeout());
+        m_ioWorker->addTask(
+            [self, runtime, client]()
+            {
+                try
+                {
+                    if (!self->shouldStop())
+                    {
+                        bool ready{true};
+                        if (auto tls = std::dynamic_pointer_cast<SSLSocket>(client))
+                        {
+                            ready = tls->acceptHandshake();
+                        }
+                        if (ready && !self->shouldStop())
+                        {
+                            self->handleClient(client);
+                        }
+                    }
+                }
+                catch (...)
+                {
+                    LOG_ERROR
+                    << "TcpServer client task exception errno = " << EIO << " errstr = " << strerror(EIO);
+                }
+                {
+                    std::lock_guard shutdown_lock(runtime->shutdownMutex);
+                    (void)client->close();
+                }
+                {
+                    std::lock_guard lock(self->m_mutex);
+                    runtime->clients.erase(client.get());
+                }
+                self->finishTask(runtime);
+            });
+    }
+    catch (...)
+    {
+        {
+            std::lock_guard shutdown_lock(runtime->shutdownMutex);
+            (void)client->close();
+        }
+        {
+            std::lock_guard lock(m_mutex);
+            runtime->clients.erase(client.get());
+        }
+        finishTask(runtime);
+        LOG_ERROR
+        << "TcpServer dispatch client errno = " << ENOMEM << " errstr = " << strerror(ENOMEM);
+    }
 }
+
 void TcpServer::finishTask(const std::shared_ptr<RunTime>& runtime)
 {
 }
@@ -231,4 +405,4 @@ void TcpServer::completeRuntimeLocked(const std::shared_ptr<RunTime>& runtime)
 {
 }
 
-}
+} // namespace pans

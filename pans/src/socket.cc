@@ -152,8 +152,10 @@ bool Socket::acceptInto(Socket& target) const
     const int fd = ::accept(listening_fd, nullptr, nullptr);
     if (fd < 0)
     {
+        const int error = errno; // 防止 EMFILE 被日志覆盖
         LOG_ERROR
-        << "accept(" << listening_fd << ") error, errno = " << errno << " errstr = " << strerror(errno);
+        << "accept(" << listening_fd << ") error, errno = " << error << " errstr = " << strerror(error);
+        errno = error;
     }
     target.m_sock = fd;
     try
