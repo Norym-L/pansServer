@@ -84,7 +84,7 @@ public:
     [[nodiscard]] bool loadCertificates(const std::string& cert_file, const std::string& key_file);
 
     [[nodiscard]] virtual bool start();
-    virtual bool stop();
+    virtual void stop();
 
     [[nodiscard]] State getState() const noexcept { return m_state.load(std::memory_order_acquire); }
     [[nodiscard]] bool shouldStop() const noexcept { return getState() != State::Running; }
@@ -99,7 +99,7 @@ public:
     [[nodiscard]] std::string getName() const;
     virtual void setName(const std::string& name);
 
-    [[nodiscard]] TcpServerConf::ptr getConf() const;
+    [[nodiscard]] TcpServerConf::const_ptr getConf() const;
     void setConf(TcpServerConf::const_ptr conf);
     void setConf(const TcpServerConf& conf);
 
@@ -131,7 +131,7 @@ private:
     mutable std::mutex m_mutex;
     std::vector<Socket::ptr> m_listenSocks;
     std::shared_ptr<RunTime> m_runtime;
-    TcpServerConf::ptr m_conf;
+    TcpServerConf::const_ptr m_conf;
     std::string m_name{"pans"};
     std::atomic<State> m_state{State::Stopped};
     std::atomic<s64> m_recvTimeout{120000};

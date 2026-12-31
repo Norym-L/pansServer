@@ -96,7 +96,10 @@ struct TcpServer::RunTime
 };
 
 TcpServer::TcpServer(IOManager* worker, IOManager* io_worker, IOManager* accept_worker)
-    : m_worker(worker), m_ioWorker(io_worker), m_acceptWorker(accept_worker)
+    : m_worker(worker),
+      m_ioWorker(io_worker),
+      m_acceptWorker(accept_worker),
+      m_stopFuture(MakeReadyFuture())
 {
     const auto timeout = Config::Lookup<s64>("tcp_server.read_timeout", 1200000, "TCP server read timeout");
     if (timeout && !setRecvTimeout(timeout->getValue()))
@@ -253,44 +256,145 @@ bool TcpServer::start()
     return succeed;
 }
 
-bool TcpServer::stop()
+void TcpServer::stop()
 {
+    std::shared_ptr<RunTime> runtime;
+    std::vector<Socket::ptr> listeners;
+    std::vector<Socket::ptr> clients;
+
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_runtime) // 开始时尚未创建 runtime 就被关闭
+        {
+            for (const auto& socket : m_listenSocks)
+            {
+                (void)socket->close();
+            }
+            m_listenSocks.clear();
+            return;
+        }
+        if (m_runtime->stopping)
+        {
+            return;
+        }
+        runtime = m_runtime;
+        listeners = m_listenSocks;
+        clients.reserve(m_runtime->clients.size());
+        for (const auto& [_, client] : m_runtime->clients)
+        {
+            clients.push_back(client);
+        }
+        m_runtime->stopping = true;
+        m_state.store(State::Stopping, std::memory_order_release);
+    }
+    std::lock_guard shutdown_lock(runtime->shutdownMutex);
+    for (const auto& listener : listeners)
+    {
+        (void)listener->shutdown();
+        (void)listener->cancelAll();
+    }
+    for (const auto& client : clients)
+    {
+        (void)client->shutdown();
+        (void)client->cancelAll();
+    }
+    return;
 }
 
 std::shared_future<void> TcpServer::getStopFuture() const
 {
+    std::lock_guard lock(m_mutex);
+    return m_stopFuture;
 }
 
 bool TcpServer::setRecvTimeout(s64 milliseconds)
 {
+    if (milliseconds < -1)
+    {
+        errno = EINVAL;
+        return false;
+    }
+    m_recvTimeout.store(milliseconds, std::memory_order_release);
+    return true;
 }
+
 std::string TcpServer::getName() const
 {
+    std::lock_guard lock(m_mutex);
+    return m_name;
 }
+
 void TcpServer::setName(const std::string& name)
 {
+    std::lock_guard lock(m_mutex);
+    m_name = name;
 }
-TcpServerConf::ptr TcpServer::getConf() const
+
+TcpServerConf::const_ptr TcpServer::getConf() const
 {
+    std::lock_guard lock(m_mutex);
+    return m_conf;
 }
+
 void TcpServer::setConf(TcpServerConf::const_ptr conf)
 {
+    /* snapshot 用于与外界隔离，防止外界非 const 指针修改数据篡改内部 conf */
+    auto snapshot = conf ? std::make_shared<const TcpServerConf>(*conf) : nullptr;
+    std::lock_guard lock(m_mutex);
+    m_conf = std::move(snapshot);
 }
+
 void TcpServer::setConf(const TcpServerConf& conf)
 {
+    auto snapshot = std::make_shared<const TcpServerConf>(conf);
+    std::lock_guard lock(m_mutex);
+    m_conf = std::move(snapshot);
 }
+
 std::vector<Socket::ptr> TcpServer::getListenSocks() const
 {
+    std::lock_guard lock(m_mutex);
+    return m_listenSocks;
 }
+
 std::size_t TcpServer::getClientCount() const
 {
+    std::lock_guard lock(m_mutex);
+    return m_runtime ? m_runtime->clients.size() : 0;
 }
+
 std::string TcpServer::toString(const std::string& prefix) const
 {
+    std::string name;
+    bool ssl;
+    std::vector<Socket::ptr> listeners;
+    {
+        std::lock_guard lock(m_mutex);
+        name = m_name;
+        ssl = m_conf && m_conf->ssl;
+        listeners = m_listenSocks;
+    }
+    std::ostringstream ss;
+    ss << prefix << "[type = tcp; name = " << name
+       << "; ssl = " << ssl
+       << "; state = " << static_cast<int>(getState())
+       << "; worker = " << (m_worker ? m_worker->getName() : "")
+       << "; io = " << (m_ioWorker ? m_ioWorker->getName() : "")
+       << "; accept = " << (m_acceptWorker ? m_acceptWorker->getName() : "")
+       << "; recv_timeout = " << getRecvTimeout() << "]\n";
+    for (const auto& socket : listeners)
+    {
+        ss << prefix << "    " << *socket << '\n';
+    }
+    return ss.str();
 }
+
 void TcpServer::handleClient(Socket::ptr client)
 {
+    LOG_INFO
+    << "TcpServer client: " << *client;
 }
+
 void TcpServer::startAccept(Socket::ptr sock)
 {
     std::shared_ptr<RunTime> runtime;
@@ -400,9 +504,23 @@ void TcpServer::dispatchClient(const std::shared_ptr<RunTime>& runtime, Socket::
 
 void TcpServer::finishTask(const std::shared_ptr<RunTime>& runtime)
 {
+    std::lock_guard lock(m_mutex);
+    if (--m_runtime->tasks == 0)
+    {
+        completeRuntimeLocked(runtime);
+    }
 }
 void TcpServer::completeRuntimeLocked(const std::shared_ptr<RunTime>& runtime)
 {
+    std::lock_guard shutdown_lock(m_runtime->shutdownMutex);
+    for (const auto& socket : m_listenSocks)
+    {
+        (void)socket->close();
+    }
+    m_listenSocks.clear();
+    m_runtime.reset();
+    m_state.store(State::Stopped, std::memory_order_release);
+    runtime->completion.set_value();
 }
 
 } // namespace pans
