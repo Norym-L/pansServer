@@ -116,9 +116,9 @@ protected:
     [[nodiscard]] virtual Socket::ptr createSocket(const Address::ptr& address, bool ssl);
 
 protected:
-    IOManager* m_worker;
-    IOManager* m_ioWorker;
-    IOManager* m_acceptWorker;
+    IOManager* const m_worker;
+    IOManager* const m_ioWorker;
+    IOManager* const m_acceptWorker;
 
 private:
     struct RunTime;

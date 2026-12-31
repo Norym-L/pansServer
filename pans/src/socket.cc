@@ -486,7 +486,7 @@ ssize_t Socket::recvFrom(mmsghdr* buffers, const unsigned batch_size, const int 
 bool Socket::init(const int fd)
 {
     FdCtx::ptr ctx = FdManager::Instance().get(fd);
-    if (ctx && ctx->isSocket() && ctx->isClose())
+    if (ctx && ctx->isSocket() && !ctx->isClose())
     {
         m_sock.store(fd, std::memory_order_relaxed);
         m_connect.store(true, std::memory_order_seq_cst);
